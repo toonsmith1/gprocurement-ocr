@@ -1,0 +1,26 @@
+# Manual Legal Status Overrides (สูงสุดเหนือ AI และ HTML scraper)
+# ใช้ไฟล์นี้เมื่อมีราชกิจจานุเบกษาประกาศยกเลิก/แก้ไขแล้วแต่เว็บ gprocurement.go.th ยังไม่อัปเดต
+# หรือเมื่อต้องการยืนยันว่าหนังสือเวียนฉบับใหม่หักล้างฉบับเก่าโดยตรง
+#
+# คีย์แต่ละรายการระบุได้ทั้ง Neuron ID (เช่น CIR-2565-abcd1234) หรือ UUID ของเอกสาร
+# build_brain.py จะเชื่อมโยง 2 ทาง (supersedes <-> superseded_by / amends <-> amended_by)
+# และบันทึกการเปลี่ยนแปลงลง 00_MOC/LEGAL_CHANGELOG.md ให้อัตโนมัติ
+#
+# ตัวอย่างการใช้งาน (ลบเครื่องหมาย # ด้านหน้าเมื่อต้องการใช้งานจริง):
+# overrides:
+#   CIR-2565-abcd1234:
+#     status: superseded                 # active | amended | superseded | cancelled
+#     superseded_by:
+#       - "CIR-2569-ef567890"
+#     effective_date: "2569-06-01"
+#     reason: "ยกเลิกตามหนังสือ กวจ. ที่ กค (กวจ) 0405.2/ว 123 ลงวันที่ 1 มิ.ย. 2569"
+#     amendment_details:
+#       - "ยกเลิกแนวทางปฏิบัติเดิมทั้งฉบับ ให้ใช้ฉบับใหม่แทน"
+#
+#   REG-2560-xxxxxxxx:
+#     amended_by:
+#       - "REG-2570-yyyyyyyy"
+#     effective_date: "2570-01-01"
+#     reason: "แก้ไขเพิ่มเติมข้อ 56 ตามระเบียบกระทรวงการคลัง ฉบับที่ 4"
+
+overrides: {}

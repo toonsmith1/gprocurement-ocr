@@ -127,6 +127,8 @@ class BrainConfig:
     state_file: Path
     vault_dir: Path
     enrichment_cache_file: Path
+    overrides_file: Optional[Path] = None
+    changelog_file: Optional[Path] = None
 
     llm_provider: str = "typhoon"
     llm_api_key: str = ""
@@ -139,6 +141,12 @@ class BrainConfig:
     no_ai: bool = False
     force_ai: bool = False
     limit: Optional[int] = None
+
+    def __post_init__(self) -> None:
+        if self.overrides_file is None:
+            self.overrides_file = self.project_root / "state" / "legal_overrides.yaml"
+        if self.changelog_file is None:
+            self.changelog_file = self.project_root / "state" / "legal_changelog.json"
 
 
 @dataclass
@@ -175,15 +183,22 @@ class Neuron:
     key_points: List[str] = field(default_factory=list)
     practical_notes: List[str] = field(default_factory=list)
     topics: List[str] = field(default_factory=list)           # From CONTROLLED_TOPICS
+    effective_date: str = ""                                  # วันที่มีผลบังคับใช้ (ถ้ามีระบุชัด)
+    amendment_details: List[str] = field(default_factory=list)  # ข้อ/มาตราที่แก้ไขหรือยกเลิกเฉพาะจุด
     ai_enriched: bool = False
     ai_model: str = ""
 
     # Typed Synapses (populated by AI + resolved bidirectionally in graph.py)
     amends: List[str] = field(default_factory=list)           # Neuron IDs this doc amends
-    amended_by: List[str] = field(default_factory=list)       # Reverse 2-way link
+    amended_by: List[str] = field(default_factory=list)       # Reverse 2-way link (chronological)
     supersedes: List[str] = field(default_factory=list)       # Neuron IDs this doc repeals/replaces
-    superseded_by: List[str] = field(default_factory=list)    # Reverse 2-way link
+    superseded_by: List[str] = field(default_factory=list)    # Reverse 2-way link (chronological)
     related: List[str] = field(default_factory=list)          # Related / translation / clarification IDs
+
+    # Legal Lifecycle Governance (overrides + cascade impact warnings)
+    override_applied: bool = False
+    override_reason: str = ""
+    stale_warnings: List[Dict[str, str]] = field(default_factory=list)
 
     # Output path relative to vault root (set by vault_writer)
     vault_rel_path: str = ""

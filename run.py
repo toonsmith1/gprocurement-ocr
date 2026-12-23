@@ -69,6 +69,7 @@ class RunStats:
     non_pdf_skipped: int = 0
     already_handled: int = 0
     cancelled_skipped: int = 0
+    revoked_after_ocr: int = 0
     ocr_succeeded: int = 0
     ocr_failed: int = 0
     would_process: int = 0
@@ -159,8 +160,14 @@ def _print_dry_run_category(
 
     for idx, item in enumerate(crawl_res.items, start=1):
         prev_status = state.get_status(item.uuid)
-        if prev_status == "done":
+        if prev_status == "done" and item.is_cancelled:
+            tag = "REVOKE_AFTER_OCR"
+            stats.revoked_after_ocr += 1
+        elif prev_status == "done":
             tag = "SKIP_DONE"
+            stats.already_handled += 1
+        elif prev_status == "revoked_after_ocr":
+            tag = "REVOKED(saved)"
             stats.already_handled += 1
         elif prev_status == "skipped_cancelled":
             tag = "SKIP_CANCELLED(saved)"
@@ -195,9 +202,33 @@ def _process_category_live(
     cancelled_updated = False
 
     for item in crawl_res.items:
+        prev_status = state.get_status(item.uuid)
+        # Retroactive cancellation check: a previously OCR'd document was later marked cancelled on site
+        if prev_status == "done" and item.is_cancelled:
+            logger.warning(
+                "[%s] REVOKED AFTER OCR: %s (UUID: %s) | Reason: %s — preserving historical .md and updating CANCELLED_INDEX.md",
+                item.category,
+                item.title,
+                item.uuid,
+                item.cancelled_reason,
+            )
+            state.mark_revoked_after_ocr(
+                uuid=item.uuid,
+                category=item.category,
+                title=item.title,
+                doc_no=item.doc_no,
+                doc_date=item.doc_date,
+                filename=item.filename,
+                pdf_url=item.pdf_url,
+                reason=item.cancelled_reason or "Retroactively cancelled on site",
+            )
+            cancelled_updated = True
+            stats.revoked_after_ocr += 1
+            continue
+
         if state.is_handled(item.uuid):
             stats.already_handled += 1
-            logger.debug("Skipping already handled UUID %s (%s)", item.uuid, state.get_status(item.uuid))
+            logger.debug("Skipping already handled UUID %s (%s)", item.uuid, prev_status)
             continue
 
         if item.is_cancelled:
@@ -438,6 +469,8 @@ def _execute_run(
         print(f"  Non-PDF links skipped: {stats.non_pdf_skipped}")
     print(f"  Already handled      : {stats.already_handled}")
     print(f"  Cancelled (skipped)  : {stats.cancelled_skipped}")
+    if stats.revoked_after_ocr:
+        print(f"  Revoked (after OCR)  : {stats.revoked_after_ocr}")
     if config.dry_run:
         print(f"  New (would OCR)      : {stats.would_process}")
         if stats.deferred_by_limit:

@@ -61,8 +61,8 @@ class StateStore:
         return entry.get("status") if isinstance(entry, dict) else None
 
     def is_handled(self, uuid: str) -> bool:
-        """Return True if UUID is already completed or recorded as skipped_cancelled."""
-        return self.get_status(uuid) in {"done", "skipped_cancelled"}
+        """Return True if UUID is already completed or recorded as cancelled/revoked."""
+        return self.get_status(uuid) in {"done", "skipped_cancelled", "revoked_after_ocr"}
 
     def mark_done(
         self,
@@ -122,6 +122,46 @@ class StateStore:
         }
         self.save()
 
+    def mark_revoked_after_ocr(
+        self,
+        *,
+        uuid: str,
+        category: str,
+        title: str,
+        doc_no: str,
+        doc_date: str,
+        filename: str,
+        pdf_url: str,
+        reason: str,
+    ) -> None:
+        """Transition a previously OCR'd ('done') item to 'revoked_after_ocr'.
+
+        Preserves existing md_path, pages, and processed_at so historical text stays intact
+        for auditing old contracts while flagging the document as cancelled in CANCELLED_INDEX.md.
+        """
+        existing = self.get(uuid) or {}
+        now = _now_iso()
+        updated = dict(existing)
+        if existing.get("title") and existing.get("title") != title:
+            updated.setdefault("original_title", existing["title"])
+        updated.update(
+            {
+                "uuid": uuid,
+                "status": "revoked_after_ocr",
+                "category": category or existing.get("category", ""),
+                "title": title,
+                "doc_no": doc_no or existing.get("doc_no", ""),
+                "doc_date": doc_date or existing.get("doc_date", ""),
+                "filename": filename or existing.get("filename", ""),
+                "pdf_url": pdf_url or existing.get("pdf_url", ""),
+                "reason": reason,
+                "detected_at": existing.get("detected_at") or now,
+                "revoked_detected_at": now,
+            }
+        )
+        self.data["items"][uuid] = updated
+        self.save()
+
     def mark_failed(
         self,
         *,
@@ -155,7 +195,8 @@ class StateStore:
         items = [
             entry
             for entry in self.data["items"].values()
-            if isinstance(entry, dict) and entry.get("status") == "skipped_cancelled"
+            if isinstance(entry, dict)
+            and entry.get("status") in {"skipped_cancelled", "revoked_after_ocr"}
         ]
         items.sort(
             key=lambda x: (
@@ -168,15 +209,16 @@ class StateStore:
         return items
 
     def write_cancelled_index(self, output_path: Path) -> int:
-        """Regenerate output/CANCELLED_INDEX.md from all skipped_cancelled entries."""
+        """Regenerate output/CANCELLED_INDEX.md from all cancelled and retroactively revoked entries."""
         cancelled = self.get_cancelled_items()
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
+        revoked_count = sum(1 for item in cancelled if item.get("status") == "revoked_after_ocr")
         lines = [
             "# รายการเอกสารที่ยกเลิก (Cancelled Documents Index)",
             "",
             f"- อัปเดตล่าสุด: `{_now_iso()}`",
-            f"- จำนวนรายการที่ข้ามทั้งหมด: **{len(cancelled)}** รายการ",
+            f"- จำนวนรายการที่ยกเลิกทั้งหมด: **{len(cancelled)}** รายการ (ข้ามตั้งแต่แรก {len(cancelled) - revoked_count}, ยกเลิกย้อนหลังหลัง OCR แล้ว {revoked_count})",
             "",
         ]
 
@@ -186,19 +228,21 @@ class StateStore:
         else:
             lines.extend(
                 [
-                    "| # | วันที่พบ | หมวด | ชื่อเรื่อง | เหตุผลที่ข้าม | ลิงก์ PDF ต้นฉบับ |",
-                    "|---:|---|---|---|---|---|",
+                    "| # | วันที่พบ | สถานะ | หมวด | ชื่อเรื่อง | เหตุผลที่ข้าม | UUID | ลิงก์ PDF ต้นฉบับ |",
+                    "|---:|---|---|---|---|---|---|---|",
                 ]
             )
             for idx, item in enumerate(cancelled, start=1):
                 detected = _escape_md_cell(str(item.get("detected_at", ""))[:10])
+                status_label = _escape_md_cell(str(item.get("status", "skipped_cancelled")))
                 category = _escape_md_cell(str(item.get("category", "")))
                 title = _escape_md_cell(str(item.get("title", "")))
                 reason = _escape_md_cell(str(item.get("reason", "")))
+                uuid_cell = _escape_md_cell(str(item.get("uuid", "")))
                 pdf_url = str(item.get("pdf_url", "")).strip()
                 link_cell = f"[PDF]({pdf_url})" if pdf_url else "-"
                 lines.append(
-                    f"| {idx} | {detected} | {category} | {title} | {reason} | {link_cell} |"
+                    f"| {idx} | {detected} | `{status_label}` | {category} | {title} | {reason} | `{uuid_cell}` | {link_cell} |"
                 )
             lines.append("")
 

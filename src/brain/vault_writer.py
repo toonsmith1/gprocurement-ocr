@@ -109,6 +109,10 @@ def _render_memory_neuron(
         f"lang/{neuron.lang}",
         *[f"topic/{t}" for t in neuron.topics],
     ]
+    if neuron.stale_warnings:
+        tags.append("review/needs-check")
+    if neuron.override_applied:
+        tags.append("governance/manual-override")
 
     fm: Dict[str, Any] = {
         "id": neuron.id,
@@ -120,11 +124,15 @@ def _render_memory_neuron(
         "status": neuron.status,
         "doc_no": neuron.doc_no,
         "doc_date": neuron.doc_date,
+        "effective_date": neuron.effective_date,
         "year_be": neuron.year_be,
         "edition": neuron.edition,
         "pages": neuron.pages,
         "source_url": neuron.source_url,
         "summary_1line": neuron.summary_1line,
+        "amendment_details": neuron.amendment_details,
+        "needs_review": bool(neuron.stale_warnings),
+        "override_applied": neuron.override_applied,
         "topics": [f"[[{t}]]" for t in neuron.topics],
         "cites_sections": [f"[[{_sec_note_name(s)}|{s}]]" for s in neuron.cites_sections],
         "amends": [_wikilink(by_id[i].note_name) for i in neuron.amends if i in by_id],
@@ -149,21 +157,78 @@ def _render_memory_neuron(
     ]
 
     # Status alert banner
+    eff_suffix = f" | มีผลบังคับใช้: `{neuron.effective_date}`" if neuron.effective_date else ""
     if neuron.status in {"cancelled", "superseded"}:
-        lines.append("> [!DANGER] เอกสารนี้ไม่มีผลบังคับใช้แล้ว")
+        lines.append("> [!DANGER] เอกสารนี้ไม่มีผลบังคับใช้แล้ว (เก็บเนื้อหาเดิมไว้สำหรับตรวจสอบย้อนหลัง)")
         if neuron.cancelled_reason:
             lines.append(f"> - เหตุผล: {neuron.cancelled_reason}")
         if neuron.superseded_by:
             links = ", ".join(_wikilink(by_id[i].note_name) for i in neuron.superseded_by if i in by_id)
             lines.append(f"> - **ดูฉบับใหม่ที่แทนที่:** {links}")
+        if neuron.override_applied:
+            lines.append(f"> - **ยืนยันสถานะด้วย Manual Override:** {neuron.override_reason or 'state/legal_overrides.yaml'}")
         lines.append("")
     elif neuron.status == "amended":
         links = ", ".join(_wikilink(by_id[i].note_name) for i in neuron.amended_by if i in by_id)
-        lines.append("> [!WARNING] เอกสารนี้ยังมีผลบังคับใช้ แต่มีการแก้ไขเพิ่มเติม")
+        lines.append(f"> [!WARNING] เอกสารนี้ยังมีผลบังคับใช้ แต่มีการแก้ไขเพิ่มเติม{eff_suffix}")
         lines.append(f"> - **ต้องอ่านควบคู่กับ:** {links}")
+        if neuron.override_applied:
+            lines.append(f"> - **หมายเหตุ Override:** {neuron.override_reason or 'state/legal_overrides.yaml'}")
         lines.append("")
     else:
-        lines.append(f"> [!SUCCESS] สถานะ: {STATUS_BADGE[neuron.status]} | ลงวันที่: `{neuron.doc_date or '-'}`")
+        lines.append(
+            f"> [!SUCCESS] สถานะ: {STATUS_BADGE[neuron.status]} | ลงวันที่: `{neuron.doc_date or '-'}`{eff_suffix}"
+        )
+        if neuron.override_applied:
+            lines.append(f"> - **หมายเหตุ Override:** {neuron.override_reason or 'state/legal_overrides.yaml'}")
+        lines.append("")
+
+    # Cascade / Stale Impact Warning Banner (for older circulars or orphaned child amendments)
+    if neuron.stale_warnings:
+        lines.append("> [!CAUTION] แจ้งเตือนผลกระทบจากกฎหมายที่แก้ไขภายหลัง (Needs Review)")
+        for w in neuron.stale_warnings:
+            ch_id = w.get("changer_id", "")
+            law_id = w.get("law_id", "")
+            ch_link = _wikilink(by_id[ch_id].note_name) if ch_id in by_id else (w.get("changer_title") or "-")
+            law_link = _wikilink(by_id[law_id].note_name) if law_id in by_id else (w.get("law_title") or "-")
+            if ch_id and ch_id in by_id:
+                lines.append(
+                    f"> - {w.get('reason', 'กฎหมายที่อ้างถึงมีการเปลี่ยนแปลงภายหลัง')}: {law_link} → **ตรวจสอบกับ {ch_link}**"
+                )
+            else:
+                lines.append(f"> - {w.get('reason', 'กฎหมายที่อ้างถึงถูกยกเลิกแล้ว')}: {law_link}")
+        lines.append("")
+
+    # Chronological Amendment / Supersession Timeline
+    if neuron.amended_by or neuron.superseded_by:
+        lines.extend(["## 📜 ประวัติการแก้ไขและยกเลิก (Amendment Timeline)", ""])
+        base_yr = f"พ.ศ. {neuron.year_be}" if neuron.year_be else (neuron.doc_date or "ฉบับตั้งต้น")
+        lines.append(f"1. **{base_yr} (ฉบับตั้งต้น):** {neuron.title}")
+        step = 2
+        for aid in neuron.amended_by:
+            am = by_id.get(aid)
+            if not am:
+                continue
+            yr = f"พ.ศ. {am.year_be}" if am.year_be else "-"
+            ed = f" (ฉบับที่ {am.edition})" if am.edition else ""
+            eff = f" | มีผล `{am.effective_date}`" if am.effective_date else ""
+            lines.append(f"{step}. **🟡 {yr}{ed} — แก้ไขเพิ่มเติม:** {_wikilink(am.note_name)}{eff}")
+            if am.amendment_details:
+                for det in am.amendment_details:
+                    lines.append(f"   - {det}")
+            elif am.summary_1line:
+                lines.append(f"   - {am.summary_1line}")
+            step += 1
+        for sid in neuron.superseded_by:
+            sp = by_id.get(sid)
+            if not sp:
+                continue
+            yr = f"พ.ศ. {sp.year_be}" if sp.year_be else "-"
+            eff = f" | มีผล `{sp.effective_date}`" if sp.effective_date else ""
+            lines.append(f"{step}. **🔴 {yr} — ยกเลิก/แทนที่ทั้งฉบับ:** {_wikilink(sp.note_name)}{eff}")
+            if sp.summary_1line:
+                lines.append(f"   - {sp.summary_1line}")
+            step += 1
         lines.append("")
 
     # Summary & Key Points
@@ -172,6 +237,11 @@ def _render_memory_neuron(
     if neuron.key_points:
         for kp in neuron.key_points:
             lines.append(f"- {kp}")
+        lines.append("")
+    if neuron.amendment_details:
+        lines.extend(["## ✏️ รายการข้อ/มาตราที่แก้ไขเพิ่มเติม", ""])
+        for det in neuron.amendment_details:
+            lines.append(f"- {det}")
         lines.append("")
     if neuron.practical_notes:
         lines.append("> [!TIP] ข้อควรระวังสำหรับเจ้าหน้าที่พัสดุ")
@@ -230,7 +300,7 @@ def _render_memory_neuron(
         lines.append("_พื้นที่สำหรับจดบันทึกส่วนตัวใน Obsidian (สคริปต์ build_brain.py จะไม่เขียนทับส่วนนี้)_")
     lines.extend(["", USER_NOTES_END_MARKER, ""])
 
-    # Full OCR body (for non-cancelled docs)
+    # Full OCR body (preserved even for retroactively cancelled docs for historical audits)
     if neuron.body_markdown.strip():
         lines.extend(["## เนื้อหาฉบับเต็ม (จาก Typhoon OCR)", "", neuron.body_markdown.strip(), ""])
 
@@ -430,8 +500,8 @@ def _write_brain_map(vault_dir: Path, graph_data: Dict[str, Any], neurons: List[
         f"- อัปเดตล่าสุด: `{graph_data['built_at']}`",
         f"- นิวรอนทั้งหมด: **{meta['total_neurons']}** ฉบับ (AI Enriched: **{meta['ai_enriched_count']}**, ไซแนปส์รวม: **{meta['total_synapses']}** เส้น)",
         f"- ประเภทเอกสาร: {type_summary}",
-        f"- 🟢 Active: **{sc.get('active', 0)}** | 🟡 Amended: **{sc.get('amended', 0)}** | 🔴 Superseded: **{sc.get('superseded', 0)}** | 🔴 Cancelled: **{sc.get('cancelled', 0)}**",
-        "- รายงานสุขภาพสมอง: [[BRAIN_HEALTH|🩺 BRAIN_HEALTH]] | ตารางเอกสารยกเลิก: [[CANCELLED_INDEX|🚫 CANCELLED_INDEX]]",
+        f"- 🟢 Active: **{sc.get('active', 0)}** | 🟡 Amended: **{sc.get('amended', 0)}** | 🔴 Superseded: **{sc.get('superseded', 0)}** | 🔴 Cancelled: **{sc.get('cancelled', 0)}** | ⚠️ Needs Review: **{meta.get('needs_review_count', 0)}**",
+        "- รายงานสุขภาพสมอง: [[BRAIN_HEALTH|🩺 BRAIN_HEALTH]] | ตารางเอกสารยกเลิก: [[CANCELLED_INDEX|🚫 CANCELLED_INDEX]] | บันทึกการเปลี่ยนแปลงกฎหมาย: [[LEGAL_CHANGELOG|📜 LEGAL_CHANGELOG]]",
         "",
         "## 1. แผนที่หัวข้อ (Topic Hubs — จุดเริ่มต้นค้นหาตามประเด็น)",
         "",
@@ -524,24 +594,77 @@ def _write_brain_map(vault_dir: Path, graph_data: Dict[str, Any], neurons: List[
     write_text_atomic(vault_dir / "00_MOC" / "BRAIN_MAP.md", "\n".join(lines))
 
 
+def _write_legal_changelog(
+    vault_dir: Path,
+    changelog_history: List[Dict[str, Any]],
+    by_id: Dict[str, Neuron],
+) -> None:
+    """Write 00_MOC/LEGAL_CHANGELOG.md tracking all status transitions, repeals, and cascade warnings."""
+    event_labels = {
+        "status_changed": "🔄 เปลี่ยนสถานะ",
+        "new_amendment": "🟡 แก้ไขเพิ่มเติมใหม่",
+        "new_supersession": "🔴 ยกเลิก/แทนที่ใหม่",
+        "new_stale_warning": "⚠️ ผลกระทบลูกโซ่",
+    }
+    lines = [
+        "---",
+        'id: "HUB-LEGAL-CHANGELOG"',
+        'hub_type: "changelog"',
+        f"event_count: {len(changelog_history)}",
+        "tags:",
+        "  - hub/changelog",
+        "---",
+        "",
+        "# 📜 บันทึกการเปลี่ยนแปลงสถานะกฎหมาย (LEGAL_CHANGELOG)",
+        "",
+        f"กลับไปที่ [[BRAIN_MAP|🧠 แผนที่สมอง (BRAIN_MAP)]] | เหตุการณ์ที่บันทึกทั้งหมด **{len(changelog_history)}** รายการ",
+        "",
+    ]
+    if not changelog_history:
+        lines.append("_ยังไม่มีการเปลี่ยนแปลงสถานะกฎหมายนับตั้งแต่เริ่มเก็บ snapshot (เมื่อมีฉบับใหม่แก้ไข/ยกเลิกฉบับเก่า หรือพบการยกเลิกย้อนหลัง ระบบจะบันทึกให้อัตโนมัติ)_")
+        lines.append("")
+    else:
+        lines.extend(
+            [
+                "| วันที่ตรวจพบ | เหตุการณ์ | เอกสาร (Neuron) | รายละเอียด |",
+                "|---|---|---|---|",
+            ]
+        )
+        for ev in changelog_history[:200]:
+            dt = _escape_md_cell(str(ev.get("date", "")))
+            ev_type = event_labels.get(str(ev.get("event_type", "")), str(ev.get("event_type", "")))
+            nid = str(ev.get("neuron_id", ""))
+            note_name = by_id[nid].note_name if nid in by_id else str(ev.get("note_name") or ev.get("title") or nid)
+            doc_cell = _wikilink(note_name) if note_name else _escape_md_cell(nid)
+            detail = _escape_md_cell(str(ev.get("detail", "")))
+            lines.append(f"| `{dt}` | {ev_type} | {doc_cell} | {detail} |")
+        lines.append("")
+
+    write_text_atomic(vault_dir / "00_MOC" / "LEGAL_CHANGELOG.md", "\n".join(lines))
+
+
 def write_daily_digest(
     vault_dir: Path,
     date_str: str,
     enriched_ids: List[str],
     graph_data: Dict[str, Any],
     by_id: Dict[str, Neuron],
+    *,
+    today_legal_events: List[Dict[str, Any]] | None = None,
 ) -> Path:
     """Write 99_System/Daily_Digest/YYYY-MM-DD.md summarizing today's brain update."""
     digest_dir = vault_dir / "99_System" / "Daily_Digest"
     digest_dir.mkdir(parents=True, exist_ok=True)
     meta = graph_data["meta"]
     unenriched_remaining = len(graph_data["health"]["unenriched_active_neurons"])
+    legal_events = today_legal_events or []
 
     lines = [
         "---",
         f'id: "DIGEST-{date_str}"',
         f'date: "{date_str}"',
         f"newly_enriched_count: {len(enriched_ids)}",
+        f"legal_change_events: {len(legal_events)}",
         f"total_neurons: {meta['total_neurons']}",
         "tags:",
         "  - system/daily-digest",
@@ -549,11 +672,24 @@ def write_daily_digest(
         "",
         f"# 🗞️ Daily Brain Digest — {date_str}",
         "",
-        f"- กลับไปที่ [[BRAIN_MAP|🧠 แผนที่สมอง (BRAIN_MAP)]] | [[BRAIN_HEALTH|🩺 สุขภาพสมอง]]",
+        f"- กลับไปที่ [[BRAIN_MAP|🧠 แผนที่สมอง (BRAIN_MAP)]] | [[BRAIN_HEALTH|🩺 สุขภาพสมอง]] | [[LEGAL_CHANGELOG|📜 บันทึกการเปลี่ยนแปลงกฎหมาย]]",
         f"- นิวรอนในสมองทั้งหมด: **{meta['total_neurons']}** ฉบับ (AI Enriched แล้ว **{meta['ai_enriched_count']}** ฉบับ, รอคิววิเคราะห์อีก **{unenriched_remaining}** ฉบับ)",
-        f"- วิเคราะห์เพิ่มวันนี้: **{len(enriched_ids)}** ฉบับ",
+        f"- วิเคราะห์เพิ่มวันนี้: **{len(enriched_ids)}** ฉบับ | การเปลี่ยนแปลงสถานะกฎหมายวันนี้: **{len(legal_events)}** เหตุการณ์ | เอกสารที่ควรตรวจทาน (Cascade): **{meta.get('needs_review_count', 0)}** ฉบับ",
         "",
     ]
+
+    if legal_events:
+        lines.extend(
+            [
+                "## 🚨 การเปลี่ยนแปลงสถานะกฎหมายวันนี้ (Legal Status Changes)",
+                "",
+            ]
+        )
+        for ev in legal_events:
+            nid = str(ev.get("neuron_id", ""))
+            doc_link = _wikilink(by_id[nid].note_name) if nid in by_id else str(ev.get("title") or nid)
+            lines.append(f"- **[{ev.get('event_type', 'change')}]** {doc_link} — {ev.get('detail', '')}")
+        lines.append("")
 
     if enriched_ids:
         lines.append("## 📌 สรุปกฎหมาย / หนังสือเวียนที่เพิ่มเข้าสมองวันนี้")
@@ -563,8 +699,9 @@ def write_daily_digest(
             if not n:
                 continue
             lines.append(f"### {idx}. {_wikilink(n.note_name)}")
+            eff_str = f" | **มีผลบังคับใช้:** `{n.effective_date}`" if n.effective_date else ""
             lines.append(
-                f"- **ประเภท:** {n.doc_type} | **ปี พ.ศ.:** {n.year_be or '-'} | **สถานะ:** {STATUS_BADGE.get(n.status, n.status)}"
+                f"- **ประเภท:** {n.doc_type} | **ปี พ.ศ.:** {n.year_be or '-'} | **สถานะ:** {STATUS_BADGE.get(n.status, n.status)}{eff_str}"
             )
             if n.topics:
                 lines.append("- **หัวข้อ:** " + ", ".join(_wikilink(t) for t in n.topics))
@@ -578,6 +715,8 @@ def write_daily_digest(
                 lines.append(f"- **สรุป:** {n.summary_1line}")
             for kp in n.key_points[:3]:
                 lines.append(f"  - {kp}")
+            if n.amendment_details:
+                lines.append("- **ข้อ/มาตราที่แก้ไข:** " + "; ".join(n.amendment_details[:4]))
             if n.amends:
                 lines.append(
                     "- **แก้ไขเพิ่มเติม:** "
@@ -626,6 +765,7 @@ def _write_health_report(vault_dir: Path, graph_data: Dict[str, Any], by_id: Dic
     meta = graph_data["meta"]
     health = graph_data["health"]
     orphans = health["orphan_neurons"]
+    needs_review = health.get("needs_review_neurons", [])
     unenriched = health["unenriched_active_neurons"]
 
     lines = [
@@ -640,10 +780,21 @@ def _write_health_report(vault_dir: Path, graph_data: Dict[str, Any], by_id: Dic
         f"- จำนวนนิวรอนทั้งหมด: **{meta['total_neurons']}**",
         f"- จำนวนไซแนปส์รวม: **{meta['total_synapses']}**",
         f"- อัตรา AI Enrichment: **{meta['ai_enriched_count']} / {meta['status_counts'].get('active', 0) + meta['status_counts'].get('amended', 0) + meta['status_counts'].get('superseded', 0)}**",
+        f"- Manual Overrides ที่ใช้งานอยู่: **{meta.get('override_count', 0)}**",
+        f"- เอกสารที่ควรตรวจทานความทันสมัย (Cascade Warning): **{len(needs_review)}**",
         f"- โหนดลอย (Orphan Neurons): **{len(orphans)}**",
         f"- นิวรอนที่รอคิว AI Enrich: **{len(unenriched)}**",
         "",
     ]
+    if needs_review:
+        lines.append("## ⚠️ เอกสารที่ควรตรวจทานความทันสมัย (ได้รับผลกระทบจากกฎหมายแก้ไขภายหลัง)")
+        for rid in needs_review:
+            n = by_id.get(rid)
+            if not n:
+                continue
+            reasons = "; ".join(w.get("reason", "") for w in n.stale_warnings[:2])
+            lines.append(f"- {_wikilink(n.note_name)} (`{rid}`) — {reasons}")
+        lines.append("")
     if orphans:
         lines.append("## โหนดลอย (Orphan Neurons)")
         for oid in orphans:
@@ -667,6 +818,8 @@ def write_vault(
     *,
     daily_digest_ids: List[str] | None = None,
     digest_date: str | None = None,
+    changelog_history: List[Dict[str, Any]] | None = None,
+    today_legal_events: List[Dict[str, Any]] | None = None,
 ) -> Dict[str, int]:
     """Materialize the complete Obsidian Vault and neuro_graph.json."""
     by_id: Dict[str, Neuron] = {n.id: n for n in neurons}
@@ -691,11 +844,19 @@ def write_vault(
     year_hub_count = _write_year_hubs(vault_dir, graph_data, by_id)
     _write_brain_map(vault_dir, graph_data, neurons, by_id)
     _write_cancelled_moc(vault_dir, neurons, by_id)
+    _write_legal_changelog(vault_dir, changelog_history or [], by_id)
     _write_health_report(vault_dir, graph_data, by_id)
 
     if daily_digest_ids is not None:
         date_label = digest_date or datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d")
-        write_daily_digest(vault_dir, date_label, daily_digest_ids, graph_data, by_id)
+        write_daily_digest(
+            vault_dir,
+            date_label,
+            daily_digest_ids,
+            graph_data,
+            by_id,
+            today_legal_events=today_legal_events,
+        )
 
     # Write machine-readable Neuro-Link graph JSON
     write_text_atomic(

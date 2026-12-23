@@ -180,5 +180,247 @@ class TestBidirectionalGraphAndVaultWriter(unittest.TestCase):
             self.assertEqual(g_disk["nodes"]["MR-2561-22222222"]["status"], "amended")
 
 
+class TestLegalLifecycleMechanisms(unittest.TestCase):
+    def test_retroactive_cancellation_via_state_and_cancelled_index(self) -> None:
+        from src.brain.graph import load_neurons_from_project
+        from src.brain.models import BrainConfig
+        from src.state import StateStore
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            out_dir = root / "output"
+            cat_dir = out_dir / "ระเบียบ"
+            cat_dir.mkdir(parents=True)
+
+            doc_uuid = "11112222-3333-4444-5555-666677778888"
+            md_file = cat_dir / "reg_2560.md"
+            md_file.write_text(
+                "---\n"
+                f'uuid: "{doc_uuid}"\n'
+                'title: "ระเบียบตัวอย่าง พ.ศ. 2560"\n'
+                'category: "ระเบียบ"\n'
+                'doc_date: "2017-08-23"\n'
+                "pages: 3\n"
+                "---\n\n"
+                "เนื้อหาประวัติศาสตร์สำคัญสำหรับตรวจสัญญาเก่า มาตรา 56 ข้อ 27\n",
+                encoding="utf-8",
+            )
+
+            # 1. Simulate StateStore marking done first, then retroactively revoked on site
+            st = StateStore(root / "state" / "processed.json")
+            st.mark_done(
+                uuid=doc_uuid,
+                category="ระเบียบ",
+                title="ระเบียบตัวอย่าง พ.ศ. 2560",
+                doc_no="",
+                doc_date="2017-08-23",
+                filename="reg_2560.pdf",
+                pdf_url=f"https://www.gprocurement.go.th/wps/wcm/connect/{doc_uuid}/reg_2560.pdf",
+                md_path="output/ระเบียบ/reg_2560.md",
+                pages=3,
+                ocr_model="typhoon-ocr",
+            )
+            self.assertEqual(st.get_status(doc_uuid), "done")
+
+            st.mark_revoked_after_ocr(
+                uuid=doc_uuid,
+                category="ระเบียบ",
+                title="ระเบียบตัวอย่าง พ.ศ. 2560 (ยกเลิก)",
+                doc_no="",
+                doc_date="2017-08-23",
+                filename="reg_2560.pdf",
+                pdf_url=f"https://www.gprocurement.go.th/wps/wcm/connect/{doc_uuid}/reg_2560.pdf",
+                reason="Matched cancelled tag in title: (ยกเลิก)",
+            )
+            self.assertEqual(st.get_status(doc_uuid), "revoked_after_ocr")
+            self.assertTrue(st.is_handled(doc_uuid))
+            self.assertEqual(st.get(doc_uuid)["md_path"], "output/ระเบียบ/reg_2560.md")
+            count = st.write_cancelled_index(out_dir / "CANCELLED_INDEX.md")
+            self.assertEqual(count, 1)
+
+            # 2. Load from output_dir ONLY (missing state/processed.json — simulating Google Drive pull!)
+            cfg = BrainConfig(
+                project_root=root,
+                output_dir=out_dir,
+                state_file=root / "nonexistent_state.json",
+                vault_dir=root / "vault",
+                enrichment_cache_file=root / "state" / "cache.json",
+            )
+            neurons = load_neurons_from_project(cfg)
+            self.assertEqual(len(neurons), 1)
+            n = neurons[0]
+            self.assertEqual(n.status, "cancelled")
+            self.assertIn("ยกเลิก", n.cancelled_reason)
+            # Historical OCR text MUST be preserved!
+            self.assertIn("เนื้อหาประวัติศาสตร์สำคัญสำหรับตรวจสัญญาเก่า", n.body_markdown)
+
+    def test_circular_repeal_and_chronological_timeline(self) -> None:
+        n_base = Neuron(
+            id="REG-2560-00000001", uuid="00000001-0000-0000-0000-000000000001",
+            note_name="ระเบียบ พ.ศ. 2560", title="ระเบียบกระทรวงการคลัง พ.ศ. 2560",
+            category="ระเบียบ", doc_type="ระเบียบ", lang="th", status="active",
+            doc_no="", doc_date="2017-08-23", year_be=2560, edition=1,
+            source_url="", source_filename="", source_md_path="a.md", pages=10,
+            content_hash="h1", body_markdown="ข้อ 27", topics=["การทิ้งงาน"],
+        )
+        n_v3 = Neuron(
+            id="REG-2569-00000003", uuid="00000003-0000-0000-0000-000000000003",
+            note_name="ระเบียบ ฉบับที่ 3 พ.ศ. 2569", title="ระเบียบกระทรวงการคลัง (ฉบับที่ 3) พ.ศ. 2569",
+            category="ระเบียบ", doc_type="ระเบียบ", lang="th", status="active",
+            doc_no="", doc_date="2026-02-01", year_be=2569, edition=3,
+            source_url="", source_filename="", source_md_path="c.md", pages=5,
+            content_hash="h3", body_markdown="ให้ยกเลิกความในข้อ 193", topics=["การทิ้งงาน"],
+            amends=["REG-2560-00000001"], effective_date="2569-05-01",
+            amendment_details=["หมวดผู้ทิ้งงาน: ระบบคะแนนความเสียหายสะสม 30-720 วัน"],
+        )
+        n_v2 = Neuron(
+            id="REG-2564-00000002", uuid="00000002-0000-0000-0000-000000000002",
+            note_name="ระเบียบ ฉบับที่ 2 พ.ศ. 2564", title="ระเบียบกระทรวงการคลัง (ฉบับที่ 2) พ.ศ. 2564",
+            category="ระเบียบ", doc_type="ระเบียบ", lang="th", status="active",
+            doc_no="", doc_date="2021-03-01", year_be=2564, edition=2,
+            source_url="", source_filename="", source_md_path="b.md", pages=2,
+            content_hash="h2", body_markdown="เพิ่มข้อ 27 วรรคหก", topics=["การทิ้งงาน"],
+            amends=["REG-2560-00000001"], effective_date="2564-03-19",
+            amendment_details=["ข้อ 27 วรรคหก: รองรับการประชุมผ่านสื่ออิเล็กทรอนิกส์"],
+        )
+        # Circular letter superseding an older circular letter using Thai circular phrasing
+        cir_old = Neuron(
+            id="CIR-2563-00000004", uuid="00000004-0000-0000-0000-000000000004",
+            note_name="ว 100 พ.ศ. 2563", title="แนวทางปฏิบัติ ว 100 พ.ศ. 2563",
+            category="เวียน_กวจ", doc_type="หนังสือเวียน", lang="th", status="active",
+            doc_no="ว 100", doc_date="2020-05-01", year_be=2563, edition=None,
+            source_url="", source_filename="", source_md_path="d.md", pages=2,
+            content_hash="h4", body_markdown="แนวทางเดิม", topics=["การทิ้งงาน"],
+        )
+        cir_new = Neuron(
+            id="CIR-2568-00000005", uuid="00000005-0000-0000-0000-000000000005",
+            note_name="ว 200 พ.ศ. 2568", title="แนวทางปฏิบัติใหม่ ว 200 พ.ศ. 2568",
+            category="เวียน_กวจ", doc_type="หนังสือเวียน", lang="th", status="active",
+            doc_no="ว 200", doc_date="2025-05-01", year_be=2568, edition=None,
+            source_url="", source_filename="", source_md_path="e.md", pages=2,
+            content_hash="h5", body_markdown="ขอยกเลิกหนังสือ ว 100 และให้ใช้แนวทางปฏิบัติตามหนังสือฉบับนี้แทน",
+            topics=["การทิ้งงาน"], supersedes=["CIR-2563-00000004"],
+        )
+
+        # Intentionally pass v3 before v2 to test chronological sorting
+        neurons = [n_base, n_v3, n_v2, cir_old, cir_new]
+        resolve_bidirectional_synapses(neurons)
+
+        self.assertEqual(n_base.status, "amended")
+        self.assertEqual(n_base.amended_by, ["REG-2564-00000002", "REG-2569-00000003"])
+        self.assertEqual(cir_old.status, "superseded")
+        self.assertEqual(cir_old.superseded_by, ["CIR-2568-00000005"])
+
+    def test_cascade_stale_warnings_overrides_and_changelog(self) -> None:
+        from src.brain.graph import (
+            apply_legal_overrides,
+            compute_and_record_changelog,
+            compute_cascade_stale_warnings,
+        )
+
+        n_law = Neuron(
+            id="REG-2560-aaaaaaaa", uuid="aaaaaaaa-0000-0000-0000-000000000010",
+            note_name="ระเบียบ พ.ศ. 2560", title="ระเบียบ พ.ศ. 2560",
+            category="ระเบียบ", doc_type="ระเบียบ", lang="th", status="active",
+            doc_no="", doc_date="2017-08-23", year_be=2560, edition=1,
+            source_url="", source_filename="", source_md_path="a.md", pages=10,
+            content_hash="h1", body_markdown="ข้อ 27", topics=["สัญญาและการบริหารสัญญา"],
+            cites_clauses=["ข้อ 27"],
+        )
+        n_amend = Neuron(
+            id="REG-2564-bbbbbbbb", uuid="bbbbbbbb-0000-0000-0000-000000000011",
+            note_name="ระเบียบ ฉบับที่ 2 พ.ศ. 2564", title="ระเบียบ (ฉบับที่ 2) พ.ศ. 2564",
+            category="ระเบียบ", doc_type="ระเบียบ", lang="th", status="active",
+            doc_no="", doc_date="2021-03-01", year_be=2564, edition=2,
+            source_url="", source_filename="", source_md_path="b.md", pages=2,
+            content_hash="h2", body_markdown="แก้ไขข้อ 27", topics=["สัญญาและการบริหารสัญญา"],
+            cites_clauses=["ข้อ 27"], amends=["REG-2560-aaaaaaaa"],
+        )
+        cir_old = Neuron(
+            id="CIR-2562-cccccccc", uuid="cccccccc-0000-0000-0000-000000000012",
+            note_name="ว 50 พ.ศ. 2562", title="ข้อหารือข้อ 27 พ.ศ. 2562",
+            category="เวียน_กวจ", doc_type="หนังสือเวียน", lang="th", status="active",
+            doc_no="ว 50", doc_date="2019-06-01", year_be=2562, edition=None,
+            source_url="", source_filename="", source_md_path="c.md", pages=2,
+            content_hash="h3", body_markdown="อ้างถึงข้อ 27", topics=["สัญญาและการบริหารสัญญา"],
+            cites_clauses=["ข้อ 27"], related=["REG-2560-aaaaaaaa"],
+        )
+        cir_newer = Neuron(
+            id="CIR-2568-dddddddd", uuid="dddddddd-0000-0000-0000-000000000013",
+            note_name="ว 99 พ.ศ. 2568", title="ข้อหารือข้อ 27 พ.ศ. 2568",
+            category="เวียน_กวจ", doc_type="หนังสือเวียน", lang="th", status="active",
+            doc_no="ว 99", doc_date="2025-06-01", year_be=2568, edition=None,
+            source_url="", source_filename="", source_md_path="d.md", pages=2,
+            content_hash="h4", body_markdown="อ้างถึงข้อ 27", topics=["สัญญาและการบริหารสัญญา"],
+            cites_clauses=["ข้อ 27"], related=["REG-2560-aaaaaaaa"],
+        )
+
+        # Snapshot 1: before amendment & override
+        prev_graph = build_neuro_graph_json([n_law, cir_old, cir_newer])
+
+        # Snapshot 2: add amendment + manual override on cir_old? Wait: test cascade first, then override on cir_newer!
+        neurons = [n_law, n_amend, cir_old, cir_newer]
+        resolve_bidirectional_synapses(neurons)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ov_path = root / "legal_overrides.yaml"
+            ov_path.write_text(
+                "overrides:\n"
+                "  REG-2564-bbbbbbbb:\n"
+                '    effective_date: "2564-03-19"\n'
+                '    reason: "ยืนยันวันบังคับใช้ตามราชกิจจานุเบกษา"\n'
+                "    amendment_details:\n"
+                '      - "ข้อ 27 วรรคหก: ประชุมผ่านสื่ออิเล็กทรอนิกส์"\n',
+                encoding="utf-8",
+            )
+            ov_count = apply_legal_overrides(neurons, ov_path)
+            self.assertEqual(ov_count, 1)
+            self.assertTrue(n_amend.override_applied)
+            self.assertEqual(n_amend.effective_date, "2564-03-19")
+
+            flagged = compute_cascade_stale_warnings(neurons)
+            self.assertEqual(flagged, 1)
+            # Older 2562 circular MUST get cascade warning; newer 2568 circular MUST NOT!
+            self.assertEqual(len(cir_old.stale_warnings), 1)
+            self.assertEqual(cir_old.stale_warnings[0]["changer_id"], "REG-2564-bbbbbbbb")
+            self.assertEqual(len(cir_newer.stale_warnings), 0)
+
+            curr_graph = build_neuro_graph_json(neurons)
+            changelog_file = root / "legal_changelog.json"
+            today_ev, hist = compute_and_record_changelog(prev_graph, curr_graph, changelog_file, "2026-12-23")
+            ev_types = {e["event_type"] for e in today_ev}
+            self.assertIn("status_changed", ev_types)
+            self.assertIn("new_amendment", ev_types)
+            self.assertIn("new_stale_warning", ev_types)
+
+            # Re-running on same date must be 100% idempotent (no duplicate events)
+            today_ev_2, _ = compute_and_record_changelog(prev_graph, curr_graph, changelog_file, "2026-12-23")
+            self.assertEqual(len(today_ev_2), len(today_ev))
+
+            # Verify vault renders Amendment Timeline, Cascade Warning, LEGAL_CHANGELOG, and Digest alert
+            vault = root / "vault"
+            write_vault(
+                vault,
+                neurons,
+                curr_graph,
+                daily_digest_ids=["REG-2564-bbbbbbbb"],
+                digest_date="2026-12-23",
+                changelog_history=hist,
+                today_legal_events=today_ev,
+            )
+            law_md = (vault / n_law.vault_rel_path).read_text(encoding="utf-8")
+            cir_md = (vault / cir_old.vault_rel_path).read_text(encoding="utf-8")
+            changelog_md = (vault / "00_MOC" / "LEGAL_CHANGELOG.md").read_text(encoding="utf-8")
+            digest_md = (vault / "99_System" / "Daily_Digest" / "2026-12-23.md").read_text(encoding="utf-8")
+
+            self.assertIn("Amendment Timeline", law_md)
+            self.assertIn("ข้อ 27 วรรคหก: ประชุมผ่านสื่ออิเล็กทรอนิกส์", law_md)
+            self.assertIn("> [!CAUTION]", cir_md)
+            self.assertIn("review/needs-check", cir_md)
+            self.assertIn("LEGAL_CHANGELOG", changelog_md)
+            self.assertIn("การเปลี่ยนแปลงสถานะกฎหมายวันนี้", digest_md)
+
+
 if __name__ == "__main__":
     unittest.main()

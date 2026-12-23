@@ -58,6 +58,8 @@ SYSTEM_PROMPT = """คุณคือผู้เชี่ยวชาญกฎ�
 3. summary_1line ต้องเป็นภาษาไทยกระชับ 1 ประโยค (ไม่เกิน 180 ตัวอักษร) บอกชัดว่าเอกสารนี้กำหนด/แก้ไขเรื่องอะไร
 4. key_points เป็นภาษาไทย 3-5 ข้อ สั้น กระชับ นำไปใช้ตอบคำถามเจ้าหน้าที่พัสดุได้ทันที
 5. practical_notes เป็นข้อควรระวังหรือผลกระทบในทางปฏิบัติ 1-2 ข้อ (ภาษาไทย)
+6. effective_date: วันที่มีผลบังคับใช้ (เช่น "2569-05-01" หรือ "ถัดจากวันประกาศในราชกิจจานุเบกษา" หรือ "" หากไม่ระบุชัด)
+7. amendment_details: หากเอกสารนี้แก้ไขเพิ่มเติมหรือยกเลิกเฉพาะข้อ/มาตรา ให้ระบุรายละเอียดสั้นๆ เช่น ["ข้อ 27 วรรคหก: เพิ่มการประชุมผ่านสื่ออิเล็กทรอนิกส์", "ยกเลิกข้อ 193 และใช้ความใหม่แทน"] (หากไม่ได้แก้ไขฉบับเดิมให้ส่ง [])
 
 รูปแบบ JSON ที่ต้องส่งกลับ:
 {
@@ -67,7 +69,9 @@ SYSTEM_PROMPT = """คุณคือผู้เชี่ยวชาญกฎ�
   "amends_ids": ["..."],
   "supersedes_ids": ["..."],
   "related_ids": ["..."],
-  "practical_notes": ["..."]
+  "practical_notes": ["..."],
+  "effective_date": "",
+  "amendment_details": []
 }"""
 
 
@@ -230,9 +234,10 @@ def _sanitize_payload(
         return out
 
     topics = [t for t in _str_list("topics", limit=4) if t in CONTROLLED_TOPIC_SET]
-    summary = str(raw_obj.get("summary_1line") or "").strip().replace("\n", " ")
+    summary = str(raw_obj.get("summary_1line") or raw_obj.get("summary") or "").strip().replace("\n", " ")
     if len(summary) > 220:
         summary = summary[:217].rstrip() + "..."
+    effective_date = str(raw_obj.get("effective_date") or "").strip().replace("\n", " ")[:120]
 
     return {
         "summary_1line": summary,
@@ -242,6 +247,8 @@ def _sanitize_payload(
         "supersedes_ids": _id_list("supersedes_ids"),
         "related_ids": _id_list("related_ids"),
         "practical_notes": _str_list("practical_notes", limit=3),
+        "effective_date": effective_date,
+        "amendment_details": _str_list("amendment_details", limit=8),
     }
 
 
@@ -382,6 +389,12 @@ class AiLegalLinker:
             neuron.key_points = [str(x).strip() for x in data["key_points"] if str(x).strip()]
         if data.get("practical_notes"):
             neuron.practical_notes = [str(x).strip() for x in data["practical_notes"] if str(x).strip()]
+        if data.get("effective_date"):
+            neuron.effective_date = str(data["effective_date"]).strip()
+        if data.get("amendment_details"):
+            neuron.amendment_details = [
+                str(x).strip() for x in data["amendment_details"] if str(x).strip()
+            ]
 
         ai_topics = [t for t in (data.get("topics") or []) if t in CONTROLLED_TOPIC_SET]
         if ai_topics:

@@ -15,18 +15,23 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from dotenv import load_dotenv
 
 from src.brain.ai_linker import AiLegalLinker, resolve_llm_settings
 from src.brain.graph import (
+    apply_legal_overrides,
     build_neuro_graph_json,
+    compute_and_record_changelog,
+    compute_cascade_stale_warnings,
     load_neurons_from_project,
     resolve_bidirectional_synapses,
 )
@@ -131,6 +136,17 @@ def _resolve_path(base: Path, raw: str) -> Path:
     return p if p.is_absolute() else (base / p)
 
 
+def _load_previous_graph(vault_dir: Path) -> Optional[Dict[str, Any]]:
+    graph_path = vault_dir / "99_System" / "neuro_graph.json"
+    if not graph_path.exists():
+        return None
+    try:
+        loaded = json.loads(graph_path.read_text(encoding="utf-8"))
+        return loaded if isinstance(loaded, dict) else None
+    except (json.JSONDecodeError, OSError):
+        return None
+
+
 def build_config(args: argparse.Namespace) -> BrainConfig:
     env_path = args.env if args.env is not None else (PROJECT_ROOT / ".env")
     if env_path.exists():
@@ -165,6 +181,12 @@ def build_config(args: argparse.Namespace) -> BrainConfig:
         enrichment_cache_file=_resolve_path(
             PROJECT_ROOT, os.getenv("BRAIN_CACHE_FILE", "state/brain_enrichment.json")
         ),
+        overrides_file=_resolve_path(
+            PROJECT_ROOT, os.getenv("LEGAL_OVERRIDES_FILE", "state/legal_overrides.yaml")
+        ),
+        changelog_file=_resolve_path(
+            PROJECT_ROOT, os.getenv("LEGAL_CHANGELOG_FILE", "state/legal_changelog.json")
+        ),
         llm_provider=prov,
         llm_api_key=api_key,
         llm_base_url=base_url,
@@ -191,12 +213,13 @@ def run(argv: Optional[List[str]] = None) -> int:
         config.llm_model,
     )
 
+    prev_graph = _load_previous_graph(config.vault_dir)
     neurons = load_neurons_from_project(config)
     if not neurons:
         logger.warning("No Markdown documents found in %s. Run python run.py first.", config.output_dir)
         return 0
 
-    logger.info("Loaded %d neuron(s) from output/ and state/processed.json", len(neurons))
+    logger.info("Loaded %d neuron(s) from output/, CANCELLED_INDEX.md, and state/processed.json", len(neurons))
 
     linker = AiLegalLinker(config)
     try:
@@ -206,7 +229,17 @@ def run(argv: Optional[List[str]] = None) -> int:
         return 2
 
     resolve_bidirectional_synapses(neurons)
+    overrides_applied = apply_legal_overrides(neurons, config.overrides_file)
+    cascade_flagged = compute_cascade_stale_warnings(neurons)
     graph_data = build_neuro_graph_json(neurons)
+
+    date_label = args.digest_date or datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d")
+    today_legal_events, changelog_history = compute_and_record_changelog(
+        prev_graph,
+        graph_data,
+        config.changelog_file,
+        date_label,
+    )
 
     digest_ids: Optional[List[str]] = None
     if args.digest_ids is not None:
@@ -217,7 +250,9 @@ def run(argv: Optional[List[str]] = None) -> int:
         neurons,
         graph_data,
         daily_digest_ids=digest_ids,
-        digest_date=args.digest_date,
+        digest_date=date_label,
+        changelog_history=changelog_history,
+        today_legal_events=today_legal_events,
     )
 
     elapsed = time.monotonic() - started
@@ -234,8 +269,10 @@ def run(argv: Optional[List[str]] = None) -> int:
     print(f"  Total synapses     : {meta['total_synapses']}")
     print(f"  Amendment chains   : {len(graph_data['chains']['amendments'])}")
     print(f"  Supersession chains: {len(graph_data['chains']['supersessions'])}")
+    print(f"  Lifecycle guards   : overrides={overrides_applied}, cascade_needs_review={cascade_flagged}, legal_changes_today={len(today_legal_events)}")
     print(f"  AI enrichment      : cached={from_cache}, api_calls={called_api}, failed={failed}")
     print(f"  Cortex entry point : {config.vault_dir / '00_MOC' / 'BRAIN_MAP.md'}")
+    print(f"  Legal changelog    : {config.vault_dir / '00_MOC' / 'LEGAL_CHANGELOG.md'}")
     print(f"  Graph JSON         : {config.vault_dir / '99_System' / 'neuro_graph.json'}")
     print("-" * 88)
     return 1 if failed > 0 else 0
