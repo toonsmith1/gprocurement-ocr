@@ -1,0 +1,1 @@
+"""gprocurement-ocr package."""

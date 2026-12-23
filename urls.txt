@@ -1,0 +1,6 @@
+# รายการ URL หมวดเอกสารจาก www.gprocurement.go.th (1 URL ต่อ 1 บรรทัด)
+# - บรรทัดว่าง และบรรทัดที่ขึ้นต้นด้วย # จะถูกข้าม
+# - สามารถระบุชื่อโฟลเดอร์หมวดเองได้ด้วยรูปแบบ: ชื่อหมวด | https://...
+#   หากไม่ระบุ ระบบจะใช้ส่วนท้ายของ URL path เป็นชื่อหมวดโดยอัตโนมัติ
+
+https://www.gprocurement.go.th/wps/portal/egp/Regulation/ministerial_regulations/

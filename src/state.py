@@ -1,0 +1,208 @@
+"""State persistence (state/processed.json) and CANCELLED_INDEX.md generator."""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def _escape_md_cell(value: str) -> str:
+    text = (value or "").replace("\r", " ").replace("\n", " ").strip()
+    return text.replace("|", "\\|")
+
+
+class StateStore:
+    """Atomic JSON state store keyed by gprocurement WCM UUID."""
+
+    def __init__(self, state_file: Path) -> None:
+        self.state_file = state_file
+        self.data: Dict[str, Any] = {
+            "version": 1,
+            "updated_at": None,
+            "items": {},
+        }
+        self._load()
+
+    def _load(self) -> None:
+        if not self.state_file.exists():
+            return
+        raw = self.state_file.read_text(encoding="utf-8").strip()
+        if not raw:
+            return
+        loaded = json.loads(raw)
+        if isinstance(loaded, dict) and isinstance(loaded.get("items"), dict):
+            self.data = loaded
+        elif isinstance(loaded, dict):
+            # Support legacy flat dict format if ever encountered
+            self.data = {"version": 1, "updated_at": _now_iso(), "items": loaded}
+
+    def save(self) -> None:
+        self.state_file.parent.mkdir(parents=True, exist_ok=True)
+        self.data["updated_at"] = _now_iso()
+        tmp_path = self.state_file.with_suffix(self.state_file.suffix + ".tmp")
+        tmp_path.write_text(
+            json.dumps(self.data, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(tmp_path, self.state_file)
+
+    def get(self, uuid: str) -> Optional[Dict[str, Any]]:
+        return self.data["items"].get(uuid)
+
+    def get_status(self, uuid: str) -> Optional[str]:
+        entry = self.get(uuid)
+        return entry.get("status") if isinstance(entry, dict) else None
+
+    def is_handled(self, uuid: str) -> bool:
+        """Return True if UUID is already completed or recorded as skipped_cancelled."""
+        return self.get_status(uuid) in {"done", "skipped_cancelled"}
+
+    def mark_done(
+        self,
+        *,
+        uuid: str,
+        category: str,
+        title: str,
+        doc_no: str,
+        doc_date: str,
+        filename: str,
+        pdf_url: str,
+        md_path: str,
+        pages: int,
+        ocr_model: str,
+    ) -> None:
+        self.data["items"][uuid] = {
+            "uuid": uuid,
+            "status": "done",
+            "category": category,
+            "title": title,
+            "doc_no": doc_no,
+            "doc_date": doc_date,
+            "filename": filename,
+            "pdf_url": pdf_url,
+            "md_path": md_path,
+            "pages": pages,
+            "ocr_model": ocr_model,
+            "processed_at": _now_iso(),
+        }
+        self.save()
+
+    def mark_skipped_cancelled(
+        self,
+        *,
+        uuid: str,
+        category: str,
+        title: str,
+        doc_no: str,
+        doc_date: str,
+        filename: str,
+        pdf_url: str,
+        reason: str,
+    ) -> None:
+        existing = self.get(uuid) or {}
+        detected_at = existing.get("detected_at") or _now_iso()
+        self.data["items"][uuid] = {
+            "uuid": uuid,
+            "status": "skipped_cancelled",
+            "category": category,
+            "title": title,
+            "doc_no": doc_no,
+            "doc_date": doc_date,
+            "filename": filename,
+            "pdf_url": pdf_url,
+            "reason": reason,
+            "detected_at": detected_at,
+        }
+        self.save()
+
+    def mark_failed(
+        self,
+        *,
+        uuid: str,
+        category: str,
+        title: str,
+        doc_no: str,
+        doc_date: str,
+        filename: str,
+        pdf_url: str,
+        error: str,
+    ) -> None:
+        existing = self.get(uuid) or {}
+        attempts = int(existing.get("attempts", 0)) + 1
+        self.data["items"][uuid] = {
+            "uuid": uuid,
+            "status": "failed",
+            "category": category,
+            "title": title,
+            "doc_no": doc_no,
+            "doc_date": doc_date,
+            "filename": filename,
+            "pdf_url": pdf_url,
+            "error": error,
+            "attempts": attempts,
+            "last_attempt_at": _now_iso(),
+        }
+        self.save()
+
+    def get_cancelled_items(self) -> List[Dict[str, Any]]:
+        items = [
+            entry
+            for entry in self.data["items"].values()
+            if isinstance(entry, dict) and entry.get("status") == "skipped_cancelled"
+        ]
+        items.sort(
+            key=lambda x: (
+                x.get("category", ""),
+                x.get("detected_at", ""),
+                x.get("title", ""),
+                x.get("uuid", ""),
+            )
+        )
+        return items
+
+    def write_cancelled_index(self, output_path: Path) -> int:
+        """Regenerate output/CANCELLED_INDEX.md from all skipped_cancelled entries."""
+        cancelled = self.get_cancelled_items()
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+
+        lines = [
+            "# รายการเอกสารที่ยกเลิก (Cancelled Documents Index)",
+            "",
+            f"- อัปเดตล่าสุด: `{_now_iso()}`",
+            f"- จำนวนรายการที่ข้ามทั้งหมด: **{len(cancelled)}** รายการ",
+            "",
+        ]
+
+        if not cancelled:
+            lines.append("_ยังไม่มีรายการเอกสารที่ยกเลิกในระบบ_")
+            lines.append("")
+        else:
+            lines.extend(
+                [
+                    "| # | วันที่พบ | หมวด | ชื่อเรื่อง | เหตุผลที่ข้าม | ลิงก์ PDF ต้นฉบับ |",
+                    "|---:|---|---|---|---|---|",
+                ]
+            )
+            for idx, item in enumerate(cancelled, start=1):
+                detected = _escape_md_cell(str(item.get("detected_at", ""))[:10])
+                category = _escape_md_cell(str(item.get("category", "")))
+                title = _escape_md_cell(str(item.get("title", "")))
+                reason = _escape_md_cell(str(item.get("reason", "")))
+                pdf_url = str(item.get("pdf_url", "")).strip()
+                link_cell = f"[PDF]({pdf_url})" if pdf_url else "-"
+                lines.append(
+                    f"| {idx} | {detected} | {category} | {title} | {reason} | {link_cell} |"
+                )
+            lines.append("")
+
+        tmp_path = output_path.with_suffix(output_path.suffix + ".tmp")
+        tmp_path.write_text("\n".join(lines), encoding="utf-8")
+        os.replace(tmp_path, output_path)
+        return len(cancelled)

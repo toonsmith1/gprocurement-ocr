@@ -1,0 +1,20 @@
+# Secrets & environment
+.env
+.env.local
+
+# Python virtual environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Runtime temporary files & logs
+tmp_pdfs/
+logs/
+*.log
+
+# Generated outputs & runtime state (uncomment if you want to commit them)
+output/
+state/
