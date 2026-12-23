@@ -65,6 +65,9 @@ class Config:
     exclude_routine_notices: bool = True
     exclude_keywords: Tuple[str, ...] = field(default_factory=tuple)
 
+    rclone_auto_sync: bool = True
+    rclone_dest: str = ""
+
     dry_run: bool = False
     limit: Optional[int] = None
 
@@ -102,6 +105,7 @@ def load_config(
     dry_run: bool = False,
     limit: Optional[int] = None,
     disable_exclude: bool = False,
+    disable_sync: bool = False,
 ) -> Config:
     """Load runtime configuration from .env and environment variables."""
     env_path = env_file if env_file is not None else (project_root / ".env")
@@ -137,6 +141,9 @@ def load_config(
             )
         )
 
+    rclone_auto_sync = False if disable_sync else _parse_bool(os.getenv("RCLONE_AUTO_SYNC"), default=True)
+    rclone_dest = (os.getenv("RCLONE_DEST") or "").strip()
+
     return Config(
         project_root=project_root,
         urls_file=urls_path,
@@ -162,6 +169,8 @@ def load_config(
         max_retries=max(1, _parse_int(os.getenv("MAX_RETRIES"), 3)),
         exclude_routine_notices=exclude_routine,
         exclude_keywords=custom_keywords,
+        rclone_auto_sync=rclone_auto_sync,
+        rclone_dest=rclone_dest,
         dry_run=dry_run,
         limit=limit,
     )

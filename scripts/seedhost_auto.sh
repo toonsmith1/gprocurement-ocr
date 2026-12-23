@@ -76,8 +76,8 @@ fi
 echo "========================================================================"
 echo "[$(timestamp)] START Seedhost automation (timeout=${REQ_TIMEOUT}s, retries=${RETRIES}, dest=${RCLONE_DEST})"
 
-# Step 1: Crawl + OCR new PDFs (exit code 1 only means partial OCR failures — still sync successes)
-RUN_ARGS=()
+# Step 1: Crawl + OCR new PDFs (pass --no-sync since Step 2 below handles rclone logging)
+RUN_ARGS=(--no-sync)
 if [[ -n "${AUTO_RUN_LIMIT}" ]]; then
   RUN_ARGS+=(--limit "${AUTO_RUN_LIMIT}")
 fi

@@ -30,6 +30,7 @@ from src.crawler import CrawlResult, DocumentItem, GProcurementCrawler
 from src.exclude import describe_filter_status
 from src.ocr import TyphoonOcrProcessor, save_ocr_outputs
 from src.state import StateStore
+from src.sync_rclone import RcloneSyncResult, sync_output_with_rclone
 from src.urls_loader import load_urls
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -132,6 +133,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "--no-exclude",
         action="store_true",
         help="Disable routine-notice exclusion filter (training invitations, individual debarment orders, etc.) for this run.",
+    )
+    parser.add_argument(
+        "--no-sync",
+        action="store_true",
+        help="Skip automatic post-OCR Google Drive upload via rclone for this run.",
     )
     parser.add_argument(
         "--rebuild-cancelled-index",
@@ -395,6 +401,7 @@ def run(argv: Optional[List[str]] = None) -> int:
         dry_run=args.dry_run,
         limit=args.limit,
         disable_exclude=args.no_exclude,
+        disable_sync=args.no_sync,
     )
     setup_logging(config.log_file, dry_run=config.dry_run, verbose=args.verbose)
     logger = logging.getLogger(__name__)
@@ -452,7 +459,7 @@ def _execute_run(
         custom_keywords=config.exclude_keywords,
     )
     logger.info(
-        "Starting gprocurement-ocr [%s] | categories=%d | delay=%.1f-%.1fs | chunk=%d (cooldown %.1fs) | filter=%s | limit=%s | keep_pdf=%s",
+        "Starting gprocurement-ocr [%s] | categories=%d | delay=%.1f-%.1fs | chunk=%d (cooldown %.1fs) | filter=%s | rclone_sync=%s | limit=%s | keep_pdf=%s",
         mode_label,
         len(targets),
         config.request_delay_min,
@@ -460,6 +467,7 @@ def _execute_run(
         config.ocr_chunk_size,
         config.ocr_chunk_cooldown,
         filter_desc,
+        "on" if (config.rclone_auto_sync and not config.dry_run) else "off",
         config.limit if config.limit is not None else "unlimited",
         config.keep_pdf,
     )
@@ -520,6 +528,10 @@ def _execute_run(
                 logger.info("Reached --limit %d; stopping remaining categories.", config.limit)
                 break
 
+    sync_res: Optional[RcloneSyncResult] = None
+    if not config.dry_run and config.rclone_auto_sync:
+        sync_res = sync_output_with_rclone(config.output_dir, config.rclone_dest)
+
     elapsed = time.monotonic() - started
     print()
     print("-" * 88)
@@ -544,6 +556,9 @@ def _execute_run(
         print(f"  OCR failed           : {stats.ocr_failed}")
         if stats.deferred_by_limit:
             print(f"  Deferred by --limit  : {stats.deferred_by_limit}")
+        if sync_res is not None:
+            status_word = "OK" if sync_res.succeeded else ("SKIPPED" if not sync_res.attempted else "FAILED")
+            print(f"  Rclone Drive sync    : [{status_word}] {sync_res.message}")
     print("-" * 88)
 
     return 1 if stats.ocr_failed > 0 else 0

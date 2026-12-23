@@ -487,5 +487,41 @@ class TestOcrPipelineWithPypdfium2(unittest.TestCase):
             self.assertFalse((ckpt_dir / item.uuid).exists())
 
 
+class TestRcloneAutoSync(unittest.TestCase):
+    def test_resolve_destination_priority(self) -> None:
+        from src.sync_rclone import resolve_rclone_destination
+
+        self.assertEqual(
+            resolve_rclone_destination("custom:my_folder", "/usr/bin/rclone"),
+            "custom:my_folder",
+        )
+        with patch("src.sync_rclone.list_rclone_remotes", return_value=["other:", "gdrive:"]):
+            self.assertEqual(resolve_rclone_destination("", "/usr/bin/rclone"), "gdrive:gprocurement-ocr")
+        with patch("src.sync_rclone.list_rclone_remotes", return_value=["seeddrive:"]):
+            self.assertEqual(resolve_rclone_destination("", "/usr/bin/rclone"), "seeddrive:gprocurement-ocr")
+        with patch("src.sync_rclone.list_rclone_remotes", return_value=["a:", "b:"]):
+            self.assertIsNone(resolve_rclone_destination("", "/usr/bin/rclone"))
+
+    def test_sync_output_with_rclone_uses_copy_only(self) -> None:
+        from src.sync_rclone import sync_output_with_rclone
+
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td) / "output"
+            out_dir.mkdir()
+            (out_dir / "test.md").write_text("# ok", encoding="utf-8")
+
+            fake_proc = type("Proc", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+            with patch("src.sync_rclone.find_rclone_binary", return_value="/usr/bin/rclone"), patch(
+                "src.sync_rclone.list_rclone_remotes", return_value=["gdrive:"]
+            ), patch("src.sync_rclone.subprocess.run", return_value=fake_proc) as mock_run:
+                res = sync_output_with_rclone(out_dir, "")
+
+            self.assertTrue(res.attempted)
+            self.assertTrue(res.succeeded)
+            self.assertEqual(res.destination, "gdrive:gprocurement-ocr")
+            called_cmd = mock_run.call_args[0][0]
+            self.assertEqual(called_cmd[:4], ["/usr/bin/rclone", "copy", str(out_dir), "gdrive:gprocurement-ocr"])
+
+
 if __name__ == "__main__":
     unittest.main()
