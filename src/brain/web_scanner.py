@@ -61,10 +61,10 @@ html, body {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--border);
   backdrop-filter: blur(12px); flex-shrink: 0; flex-wrap: wrap; z-index: 25;
-  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), margin-top 0.28s ease;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), margin-top 0.28s ease, opacity 0.22s ease;
 }
-.app.zen-mode .topbar {
-  margin-top: -58px; transform: translateY(-100%); pointer-events: none;
+.app.ui-hidden .topbar {
+  margin-top: -58px; transform: translateY(-100%); opacity: 0; pointer-events: none;
 }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; }
 .brand small { color: var(--muted); font-weight: 400; font-size: 12px; }
@@ -133,12 +133,12 @@ canvas#brainCanvas:active { cursor: grabbing; }
   background: var(--panel); color: var(--text); border: 1px solid var(--border);
   backdrop-filter: blur(10px); box-shadow: 0 8px 24px rgba(0,0,0,0.35);
   cursor: pointer; padding: 10px 8px; font-size: 12px; font-weight: 700;
-  display: flex; align-items: center; gap: 5px; transition: all 0.2s ease;
+  display: flex; align-items: center; gap: 5px; transition: all 0.22s ease;
 }
 .edge-toggle:hover { border-color: var(--accent); color: var(--accent); }
 .edge-left { left: 0; border-left: none; border-radius: 0 10px 10px 0; }
 .edge-right { right: 0; border-right: none; border-radius: 10px 0 0 10px; }
-.edge-toggle.hidden { opacity: 0; pointer-events: none; }
+.edge-toggle.hidden, .app.ui-hidden .edge-toggle { opacity: 0; pointer-events: none; }
 
 /* Floating Top-Center Canvas HUD */
 .canvas-hud {
@@ -147,6 +147,10 @@ canvas#brainCanvas:active { cursor: grabbing; }
   padding: 5px 8px; border-radius: 12px; background: var(--panel);
   border: 1px solid var(--border); backdrop-filter: blur(12px);
   box-shadow: 0 8px 24px rgba(0,0,0,0.32); max-width: calc(100vw - 24px);
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+}
+.app.ui-hidden .canvas-hud {
+  transform: translate(-50%, -80px); opacity: 0; pointer-events: none;
 }
 .hud-btn {
   background: transparent; color: var(--text); border: 1px solid var(--border);
@@ -163,9 +167,29 @@ canvas#brainCanvas:active { cursor: grabbing; }
   padding: 6px 12px; border-radius: 999px; background: var(--panel); color: var(--text);
   border: 1px solid var(--border); font-size: 11.5px; z-index: 12; backdrop-filter: blur(12px);
   box-shadow: 0 6px 20px rgba(0,0,0,0.3); max-width: calc(100vw - 24px);
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+}
+.app.ui-hidden .legend {
+  transform: translate(-50%, 70px); opacity: 0; pointer-events: none;
 }
 .legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .hint-tag { color: var(--muted); font-size: 11px; border-left: 1px solid var(--border); padding-left: 8px; }
+
+/* Whisper-subtle corner button to restore menus when everything is hidden */
+.restore-ui-btn {
+  position: absolute; bottom: 14px; right: 14px; z-index: 30;
+  padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--panel); color: var(--text); cursor: pointer; font-size: 12px; font-weight: 600;
+  backdrop-filter: blur(10px); opacity: 0; pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease, border-color 0.15s ease;
+  transform: translateY(10px);
+}
+.app.ui-hidden .restore-ui-btn {
+  opacity: 0.38; pointer-events: auto; transform: translateY(0);
+}
+.app.ui-hidden .restore-ui-btn:hover {
+  opacity: 1; border-color: var(--accent); color: var(--accent);
+}
 
 /* Sidebar Controls */
 .sidebar-section { padding: 10px 12px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
@@ -300,9 +324,11 @@ table.catalog tr:hover { background: var(--card); cursor: pointer; }
         <button class="hud-btn" id="zoomIn" title="ซูมเข้า">＋</button>
         <button class="hud-btn" id="zoomOut" title="ซูมออก">－</button>
         <button class="hud-btn" id="resetCam" title="จัดกลางใหม่">🔄</button>
-        <button class="hud-btn" id="toggleZen" title="โหมดเต็มจอซ่อนทุกแถบ (กด F หรือ Esc)">🌌 เต็มจอ</button>
+        <button class="hud-btn" id="toggleZen" title="ซ่อนเมนูและแถบทั้งหมดเพื่อชมสมองเต็มจอ (กด H, F หรือดับเบิลคลิกพื้นที่ว่าง)">👁️ ซ่อนเมนูทั้งหมด</button>
         <button class="hud-btn" id="hudToggleRight" title="ซ่อน/แสดงแถบรายละเอียดขวา">📋 รายละเอียด</button>
       </div>
+
+      <button class="restore-ui-btn" id="restoreUiBtn" title="แสดงแถบเมนูและเครื่องมือ (กด H หรือ Esc)">👁️ แสดงเมนู</button>
 
       <div class="legend">
         <span><i class="dot" style="background:var(--blue);box-shadow:0 0 6px var(--blue)"></i> Topic Hub</span>
@@ -310,7 +336,7 @@ table.catalog tr:hover { background: var(--card); cursor: pointer; }
         <span><i class="dot" style="background:var(--amber);box-shadow:0 0 6px var(--amber)"></i> Amended</span>
         <span><i class="dot" style="background:var(--orange);box-shadow:0 0 6px var(--orange)"></i> Needs Review</span>
         <span><i class="dot" style="background:var(--red);box-shadow:0 0 6px var(--red)"></i> Cancelled/Superseded</span>
-        <span class="hint-tag" id="modeHint">🖱️ ลากเมาส์เพื่อหมุน 3D 360° · Shift+ลาก เพื่อเลื่อน · สกรอลล์เพื่อซูม</span>
+        <span class="hint-tag" id="modeHint">🖱️ ลากเมาส์หมุน 3D 360° · ดับเบิลคลิก/กด H ซ่อนเมนูทั้งหมด</span>
       </div>
     </section>
 
@@ -390,7 +416,7 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
     `<span class="pill"><i class="dot" style="background:var(--red)"></i> ยกเลิก ${(sc.cancelled || 0) + (sc.superseded || 0)}</span>`,
   ].join("");
 
-  // Collapsible Panel State
+  // Collapsible Panel & Hide-All-Menus State
   const appRoot = document.getElementById("appRoot");
   const leftSidebar = document.getElementById("leftSidebar");
   const rightInspector = document.getElementById("rightInspector");
@@ -399,30 +425,30 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
   const hudToggleLeft = document.getElementById("hudToggleLeft");
   const hudToggleRight = document.getElementById("hudToggleRight");
   const toggleZenBtn = document.getElementById("toggleZen");
+  const restoreUiBtn = document.getElementById("restoreUiBtn");
 
-  let leftOpen = false; // Start wide & uncluttered so the 3D Neuro-Link Brain shines immediately!
+  let leftOpen = false;
   let rightOpen = false;
-  let zenMode = false;
+  let uiHidden = false;
 
   function syncPanelClasses() {
-    leftSidebar.classList.toggle("collapsed", !leftOpen);
-    rightInspector.classList.toggle("collapsed", !rightOpen);
-    openLeftEdge.classList.toggle("hidden", leftOpen);
-    openRightEdge.classList.toggle("hidden", rightOpen);
+    leftSidebar.classList.toggle("collapsed", !leftOpen || uiHidden);
+    rightInspector.classList.toggle("collapsed", !rightOpen || uiHidden);
+    openLeftEdge.classList.toggle("hidden", leftOpen || uiHidden);
+    openRightEdge.classList.toggle("hidden", rightOpen || uiHidden);
     hudToggleLeft.classList.toggle("active", leftOpen);
     hudToggleRight.classList.toggle("active", rightOpen);
     hudToggleLeft.textContent = leftOpen ? "◀ ซ่อนค้นหา" : "🔍 ค้นหา";
     hudToggleRight.textContent = rightOpen ? "ซ่อนรายละเอียด ▶" : "📋 รายละเอียด";
-    appRoot.classList.toggle("zen-mode", zenMode);
-    toggleZenBtn.classList.toggle("active", zenMode);
-    toggleZenBtn.textContent = zenMode ? "🪟 ออกจากเต็มจอ" : "🌌 เต็มจอ";
+    appRoot.classList.toggle("ui-hidden", uiHidden);
+    toggleZenBtn.classList.toggle("active", uiHidden);
   }
 
-  function setLeft(open) { leftOpen = open; if (open) zenMode = false; syncPanelClasses(); }
-  function setRight(open) { rightOpen = open; if (open) zenMode = false; syncPanelClasses(); }
-  function toggleZen() {
-    zenMode = !zenMode;
-    if (zenMode) { leftOpen = false; rightOpen = false; }
+  function setLeft(open) { leftOpen = open; if (open) uiHidden = false; syncPanelClasses(); }
+  function setRight(open) { rightOpen = open; if (open) uiHidden = false; syncPanelClasses(); }
+  function toggleUiHidden() {
+    uiHidden = !uiHidden;
+    if (uiHidden) { leftOpen = false; rightOpen = false; }
     syncPanelClasses();
   }
 
@@ -432,16 +458,17 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
   openRightEdge.onclick = () => setRight(true);
   hudToggleLeft.onclick = () => setLeft(!leftOpen);
   hudToggleRight.onclick = () => setRight(!rightOpen);
-  toggleZenBtn.onclick = toggleZen;
+  toggleZenBtn.onclick = toggleUiHidden;
+  restoreUiBtn.onclick = toggleUiHidden;
 
   window.addEventListener("keydown", e => {
     if (document.activeElement && (document.activeElement.tagName === "INPUT" || document.activeElement.tagName === "SELECT")) return;
-    if (e.key === "f" || e.key === "F") toggleZen();
+    if (e.key === "h" || e.key === "H" || e.key === "f" || e.key === "F") toggleUiHidden();
     if (e.key === "Escape") {
       if (document.getElementById("readerModal").classList.contains("open")) {
         document.getElementById("readerModal").classList.remove("open");
-      } else if (zenMode) {
-        toggleZen();
+      } else if (uiHidden) {
+        toggleUiHidden();
       } else if (rightOpen || leftOpen) {
         leftOpen = false; rightOpen = false; syncPanelClasses();
       }
@@ -1037,6 +1064,12 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
     const factor = e.deltaY < 0 ? 1.14 : 0.88;
     targetCam.zoom = Math.max(0.28, Math.min(3.5, targetCam.zoom * factor));
   }, { passive: false });
+  canvas.addEventListener("dblclick", e => {
+    const rect = canvas.getBoundingClientRect();
+    if (!hitTest(e.clientX - rect.left, e.clientY - rect.top)) {
+      toggleUiHidden();
+    }
+  });
 
   // Touch support for spinning 3D Brain on mobile / tablet!
   let lastTouchDist = null, touchStartPos = null;
