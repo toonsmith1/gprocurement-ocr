@@ -15,6 +15,8 @@ import hashlib
 import json
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -22,11 +24,22 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FOLDER_MIME = "application/vnd.google-apps.folder"
 DEFAULT_SOURCE_FOLDER = "gprocurement-ocr"
 DEFAULT_BRAIN_FOLDER = "gprocurement-brain"
+MANIFEST_NAME = ".drive_sync_manifest.json"
 
 
-def _gdrive(*args: str) -> str:
-    res = subprocess.run(["gdrive", *args], capture_output=True, text=True, check=True)
-    return res.stdout.strip()
+def _gdrive(*args: str, retries: int = 3) -> str:
+    last_exc: Optional[Exception] = None
+    for attempt in range(1, retries + 1):
+        try:
+            res = subprocess.run(["gdrive", *args], capture_output=True, text=True, check=True)
+            return res.stdout.strip()
+        except subprocess.CalledProcessError as exc:
+            last_exc = exc
+            if attempt < retries:
+                time.sleep(1.5 * attempt)
+            else:
+                raise
+    raise RuntimeError(f"gdrive failed: {last_exc}")
 
 
 def _md5_file(path: Path) -> str:
@@ -60,6 +73,19 @@ def _ensure_child_folder(parent_id: str, name: str, existing_children: Dict[str,
     raise RuntimeError(f"Failed to locate newly created Drive folder '{name}' under {parent_id}")
 
 
+def _remote_file_unchanged(local_path: Path, remote_item: Dict[str, Any], manifest_md5: Optional[str] = None) -> bool:
+    if not local_path.exists():
+        return False
+    remote_md5 = (remote_item.get("md5Checksum") or "").lower()
+    if remote_md5:
+        return _md5_file(local_path) == remote_md5
+    remote_size = str(remote_item.get("size") or "")
+    local_size = str(local_path.stat().st_size)
+    if manifest_md5 is not None:
+        return manifest_md5 == _md5_file(local_path) and (not remote_size or remote_size == local_size)
+    return bool(remote_size) and remote_size == local_size
+
+
 def pull_from_drive(source_folder_name: str, output_dir: Path) -> int:
     folder = _find_top_level_folder(source_folder_name)
     if not folder:
@@ -91,8 +117,7 @@ def pull_from_drive(source_folder_name: str, output_dir: Path) -> int:
                 if f.get("mimeType") == FOLDER_MIME or not fname.endswith(".md"):
                     continue
                 dest = cat_dir / fname
-                remote_md5 = (f.get("md5Checksum") or "").lower()
-                if dest.exists() and remote_md5 and _md5_file(dest) == remote_md5:
+                if _remote_file_unchanged(dest, f):
                     skipped += 1
                     cat_skip += 1
                     continue
@@ -102,8 +127,8 @@ def pull_from_drive(source_folder_name: str, output_dir: Path) -> int:
             print(f"  [pull] {name}/ : downloaded={cat_dl}, unchanged={cat_skip}")
         elif name == "CANCELLED_INDEX.md":
             dest = output_dir / "CANCELLED_INDEX.md"
-            remote_md5 = (item.get("md5Checksum") or "").lower()
-            if not (dest.exists() and remote_md5 and _md5_file(dest) == remote_md5):
+            # Always refresh CANCELLED_INDEX.md if size differs or doesn't exist
+            if not _remote_file_unchanged(dest, item):
                 _gdrive("readonly", "download", item["id"], "--out", str(dest))
                 downloaded += 1
             else:
@@ -126,10 +151,41 @@ def _mime_for_file(path: Path) -> str:
     return "text/plain"
 
 
+def _load_remote_manifest(root_id: str) -> Tuple[Dict[str, str], Optional[str]]:
+    """Download .drive_sync_manifest.json from Drive root if present."""
+    top_items = _ls_folder(root_id)
+    for item in top_items:
+        if item.get("name") == MANIFEST_NAME and item.get("mimeType") != FOLDER_MIME and not item.get("trashed"):
+            try:
+                with tempfile.TemporaryDirectory() as td:
+                    tmp_path = Path(td) / MANIFEST_NAME
+                    _gdrive("readonly", "download", item["id"], "--out", str(tmp_path))
+                    data = json.loads(tmp_path.read_text(encoding="utf-8"))
+                    if isinstance(data, dict) and isinstance(data.get("files"), dict):
+                        return {str(k): str(v) for k, v in data["files"].items()}, item["id"]
+            except Exception:
+                return {}, item["id"]
+    return {}, None
+
+
+def _save_remote_manifest(root_id: str, manifest_id: Optional[str], files_md5: Dict[str, str]) -> None:
+    payload = json.dumps({"version": 1, "files": files_md5}, ensure_ascii=False, indent=2) + "\n"
+    with tempfile.TemporaryDirectory() as td:
+        tmp_path = Path(td) / MANIFEST_NAME
+        tmp_path.write_text(payload, encoding="utf-8")
+        if manifest_id:
+            _gdrive("mutate", "update", manifest_id, str(tmp_path), "--mime-type", "application/json")
+        else:
+            _gdrive("mutate", "upload", str(tmp_path), "--parent", root_id, "--mime-type", "application/json")
+
+
 def _sync_dir_to_drive(
     local_dir: Path,
+    vault_root: Path,
     drive_folder_id: str,
     stats: Dict[str, int],
+    prev_manifest: Dict[str, str],
+    new_manifest: Dict[str, str],
     *,
     in_obsidian: bool = False,
     force_obsidian_config: bool = False,
@@ -142,46 +198,54 @@ def _sync_dir_to_drive(
     }
 
     subdirs: List[Path] = []
-    file_jobs: List[Tuple[Path, Optional[Dict[str, Any]]]] = []
+    file_jobs: List[Tuple[Path, str, str, Optional[Dict[str, Any]]]] = []
 
     for entry in sorted(local_dir.iterdir(), key=lambda p: (not p.is_dir(), p.name)):
-        if entry.name.endswith(".tmp") or entry.name == ".DS_Store":
+        if entry.name.endswith(".tmp") or entry.name in {".DS_Store", MANIFEST_NAME}:
             continue
         if entry.is_dir():
             subdirs.append(entry)
         elif entry.is_file():
+            rel_key = entry.relative_to(vault_root).as_posix()
+            local_md5 = _md5_file(entry)
             existing = children_by_name.get(entry.name)
             if existing and existing.get("mimeType") != FOLDER_MIME:
                 # Never overwrite user's live Obsidian workspace/config once created on Drive
                 if in_obsidian and not force_obsidian_config:
+                    new_manifest[rel_key] = prev_manifest.get(rel_key, local_md5)
                     stats["unchanged"] += 1
                     continue
-                remote_md5 = (existing.get("md5Checksum") or "").lower()
-                if remote_md5 and remote_md5 == _md5_file(entry):
+                if _remote_file_unchanged(entry, existing, manifest_md5=prev_manifest.get(rel_key)):
+                    new_manifest[rel_key] = local_md5
                     stats["unchanged"] += 1
                     continue
-            file_jobs.append((entry, existing))
+            file_jobs.append((entry, rel_key, local_md5, existing))
 
-    def _upload_one(entry: Path, existing: Optional[Dict[str, Any]]) -> str:
+    def _upload_one(entry: Path, rel_key: str, local_md5: str, existing: Optional[Dict[str, Any]]) -> Tuple[str, str, str]:
         mime = _mime_for_file(entry)
         if existing and existing.get("mimeType") != FOLDER_MIME:
             _gdrive("mutate", "update", existing["id"], str(entry), "--mime-type", mime)
-            return "updated"
+            return "updated", rel_key, local_md5
         _gdrive("mutate", "upload", str(entry), "--parent", drive_folder_id, "--mime-type", mime)
-        return "uploaded"
+        return "uploaded", rel_key, local_md5
 
     if file_jobs:
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            futs = [pool.submit(_upload_one, e, ex) for e, ex in file_jobs]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            futs = [pool.submit(_upload_one, e, rk, md, ex) for e, rk, md, ex in file_jobs]
             for fut in as_completed(futs):
-                stats[fut.result()] += 1
+                action, rk, md = fut.result()
+                stats[action] += 1
+                new_manifest[rk] = md
 
     for sub in subdirs:
         sub_id = _ensure_child_folder(drive_folder_id, sub.name, children_by_name)
         _sync_dir_to_drive(
             sub,
+            vault_root,
             sub_id,
             stats,
+            prev_manifest,
+            new_manifest,
             in_obsidian=in_obsidian or (sub.name == ".obsidian"),
             force_obsidian_config=force_obsidian_config,
         )
@@ -207,8 +271,19 @@ def push_to_drive(
 
     root_id = folder["id"]
     root_url = folder.get("webViewLink") or f"https://drive.google.com/drive/folders/{root_id}"
+    prev_manifest, manifest_id = _load_remote_manifest(root_id)
+    new_manifest: Dict[str, str] = {}
     stats = {"uploaded": 0, "updated": 0, "unchanged": 0}
-    _sync_dir_to_drive(vault_dir, root_id, stats, force_obsidian_config=force_obsidian_config)
+    _sync_dir_to_drive(
+        vault_dir,
+        vault_dir,
+        root_id,
+        stats,
+        prev_manifest,
+        new_manifest,
+        force_obsidian_config=force_obsidian_config,
+    )
+    _save_remote_manifest(root_id, manifest_id, new_manifest)
 
     print(
         f"PUSH COMPLETE -> {brain_folder_name}/ ({root_id}): "
