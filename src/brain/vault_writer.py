@@ -22,6 +22,7 @@ from typing import Any, Dict, List
 import yaml
 
 from .models import Neuron, write_text_atomic
+from .web_scanner import write_web_scanner
 
 USER_NOTES_HEADER = "## บันทึกส่วนตัว (My Notes)"
 USER_NOTES_END_MARKER = "<!-- USER_NOTES_END -->"
@@ -1003,11 +1004,12 @@ def write_vault(
             today_legal_events=today_legal_events,
         )
 
-    # Write machine-readable Neuro-Link graph JSON
+    # Write machine-readable Neuro-Link graph JSON & Interactive Web X-Ray Scanner
     write_text_atomic(
         vault_dir / "99_System" / "neuro_graph.json",
         json.dumps(graph_data, ensure_ascii=False, indent=2) + "\n",
     )
+    write_web_scanner(vault_dir, graph_data, changelog_history)
 
     # Initialize Obsidian X-Ray presets (graph colors, bookmarks, plugins, CSS) ONLY if absent
     _init_obsidian_xray_config(vault_dir)
