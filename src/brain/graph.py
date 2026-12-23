@@ -331,6 +331,7 @@ def build_neuro_graph_json(neurons: List[Neuron]) -> Dict[str, Any]:
     type_counts: Dict[str, int] = defaultdict(int)
     topic_hubs: Dict[str, Dict[str, List[str]]] = defaultdict(lambda: {"active": [], "inactive": []})
     section_hubs: Dict[str, Dict[str, List[str]]] = defaultdict(lambda: {"active": [], "inactive": []})
+    year_hubs: Dict[str, Dict[str, List[str]]] = defaultdict(lambda: {"active": [], "inactive": []})
 
     total_doc_synapses = 0
     orphan_ids: List[str] = []
@@ -345,6 +346,8 @@ def build_neuro_graph_json(neurons: List[Neuron]) -> Dict[str, Any]:
             topic_hubs[t][bucket].append(n.id)
         for s in n.cites_sections:
             section_hubs[s][bucket].append(n.id)
+        if n.year_be:
+            year_hubs[str(n.year_be)][bucket].append(n.id)
 
         synapse_count = (
             len(n.amends)
@@ -401,6 +404,10 @@ def build_neuro_graph_json(neurons: List[Neuron]) -> Dict[str, Any]:
         k: topic_hubs[k]
         for k in sorted(topic_hubs.keys(), key=lambda t: (-len(topic_hubs[t]["active"]), t))
     }
+    sorted_years = {
+        k: year_hubs[k]
+        for k in sorted(year_hubs.keys(), key=lambda y: int(y), reverse=True)
+    }
 
     superseded_chains = [
         {
@@ -440,12 +447,14 @@ def build_neuro_graph_json(neurons: List[Neuron]) -> Dict[str, Any]:
             "total_synapses": total_doc_synapses,
             "topic_hubs_count": len(sorted_topics),
             "section_hubs_count": len(sorted_sections),
+            "year_hubs_count": len(sorted_years),
             "status_counts": dict(status_counts),
             "type_counts": dict(type_counts),
         },
         "hubs": {
             "topics": sorted_topics,
             "sections": sorted_sections,
+            "years": sorted_years,
         },
         "chains": {
             "amendments": amendment_chains,

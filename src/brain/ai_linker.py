@@ -133,19 +133,58 @@ def _slice_legal_text(body: str, max_chars: int = 14000) -> str:
     )
 
 
-def _build_catalog_text(neurons: List[Neuron], self_id: str, max_entries: int = 120) -> str:
-    """Build compact canonical ID catalog for grounding AI relation extraction."""
-    lines: List[str] = []
+def _build_catalog_text(
+    neurons: List[Neuron],
+    target: Neuron,
+    max_entries: int = 85,
+) -> str:
+    """Build compact Smart-Filtered canonical ID catalog for grounding AI relation extraction.
+
+    Scales cleanly to 1,000+ documents by always including:
+      1. Core laws (พ.ร.บ., กฎกระทรวง, ระเบียบ)
+      2. Circulars explicitly referenced by number (e.g. ว 452)
+      3. Same-topic / same-section documents ranked by overlap & recency
+    """
+    target_topics = set(target.topics)
+    target_sections = set(target.cites_sections)
+    target_circs = set(target.cites_circulars)
+
+    scored: List[Tuple[int, int, Neuron]] = []
     for n in neurons:
-        if n.id == self_id:
+        if n.id == target.id:
             continue
+        score = 0
+        # 1. Always prioritize core statutory/regulatory pillars
+        if n.doc_type in {"พ.ร.บ.", "กฎกระทรวง", "ระเบียบ"} and n.lang == target.lang:
+            score += 50
+        elif n.doc_type in {"พ.ร.บ.", "กฎกระทรวง", "ระเบียบ"}:
+            score += 20
+
+        # 2. Direct circular number citation boost
+        if target_circs and any(c in (n.doc_no or "") or c in (n.title or "") for c in target_circs):
+            score += 80
+
+        # 3. Topic & Section overlap
+        score += len(target_topics.intersection(n.topics)) * 12
+        score += len(target_sections.intersection(n.cites_sections)) * 4
+
+        # 4. Same language boost
+        if n.lang == target.lang:
+            score += 10
+
+        scored.append((score, n.year_be or 0, n))
+
+    scored.sort(key=lambda x: (-x[0], -x[1], x[2].id))
+    selected = [n for _, _, n in scored[:max_entries]]
+
+    lines: List[str] = []
+    for n in selected:
         yr = n.year_be or "----"
         ed = f" ฉบับที่ {n.edition}" if n.edition else ""
         st = f" [{n.status}]" if n.status != "active" else ""
         lang = " [EN]" if n.lang == "en" else ""
-        lines.append(f"- {n.id} | {n.doc_type} | พ.ศ. {yr}{ed}{st}{lang} | {n.title}")
-        if len(lines) >= max_entries:
-            break
+        no = f" ({n.doc_no})" if n.doc_no else ""
+        lines.append(f"- {n.id} | {n.doc_type} | พ.ศ. {yr}{ed}{no}{st}{lang} | {n.title}")
     return "\n".join(lines)
 
 
@@ -289,7 +328,7 @@ class AiLegalLinker:
             if self.config.limit is not None and (called_api + failed) >= self.config.limit:
                 continue
 
-            catalog_text = _build_catalog_text(neurons, self_id=neuron.id)
+            catalog_text = _build_catalog_text(neurons, target=neuron)
             doc_excerpt = _slice_legal_text(neuron.body_markdown)
             user_prompt = (
                 f"เอกสารที่ต้องวิเคราะห์:\n"

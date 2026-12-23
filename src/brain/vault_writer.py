@@ -355,11 +355,61 @@ def _write_section_hubs(vault_dir: Path, graph_data: Dict[str, Any], by_id: Dict
     return len(sections)
 
 
+def _write_year_hubs(vault_dir: Path, graph_data: Dict[str, Any], by_id: Dict[str, Neuron]) -> int:
+    year_dir = vault_dir / "00_MOC" / "รายปี"
+    year_dir.mkdir(parents=True, exist_ok=True)
+    years = graph_data["hubs"].get("years", {})
+
+    for yr, buckets in years.items():
+        active_ids = buckets["active"]
+        inactive_ids = buckets["inactive"]
+        lines = [
+            "---",
+            f'id: "HUB-YEAR-{yr}"',
+            'hub_type: "year"',
+            f"year_be: {yr}",
+            f"active_count: {len(active_ids)}",
+            f"inactive_count: {len(inactive_ids)}",
+            "tags:",
+            "  - hub/year",
+            "---",
+            "",
+            f"# 📅 เอกสารประจำปี พ.ศ. {yr}",
+            "",
+            f"กลับไปที่ [[BRAIN_MAP|แผนที่สมอง (BRAIN_MAP)]] | 🟢 มีผลบังคับใช้: **{len(active_ids)}** ฉบับ | 🔴 ยกเลิก/แทนที่: **{len(inactive_ids)}** ฉบับ",
+            "",
+            "## 🟢 เอกสารที่มีผลบังคับใช้",
+            "",
+        ]
+        if active_ids:
+            lines.extend(_render_hub_table_rows(active_ids, by_id))
+        else:
+            lines.append("_ไม่มีเอกสารที่มีผลบังคับใช้ในปีนี้_")
+        lines.append("")
+
+        if inactive_ids:
+            lines.extend(
+                [
+                    "## 🔴 เอกสารที่ยกเลิกหรือถูกแทนที่แล้ว",
+                    "",
+                    *_render_hub_table_rows(inactive_ids, by_id),
+                    "",
+                ]
+            )
+
+        write_text_atomic(year_dir / f"ปี_{yr}.md", "\n".join(lines))
+    return len(years)
+
+
 def _write_brain_map(vault_dir: Path, graph_data: Dict[str, Any], neurons: List[Neuron], by_id: Dict[str, Neuron]) -> None:
     meta = graph_data["meta"]
     sc = meta["status_counts"]
+    tc = meta.get("type_counts", {})
     topics = graph_data["hubs"]["topics"]
     sections = graph_data["hubs"]["sections"]
+    years = graph_data["hubs"].get("years", {})
+
+    type_summary = " · ".join(f"{k}: **{v}**" for k, v in sorted(tc.items(), key=lambda x: -x[1]))
 
     lines = [
         "---",
@@ -373,12 +423,13 @@ def _write_brain_map(vault_dir: Path, graph_data: Dict[str, Any], neurons: List[
         "",
         "# 🧠 BRAIN_MAP — ศูนย์กลางสมองกฎหมายจัดซื้อจัดจ้างภาครัฐ",
         "",
-        "> ไฟล์นี้คือ **จุดเข้าหลัก (Entry Point)** สำหรับทั้ง AI (Neuro-Link Traversal) และมนุษย์ (Obsidian X-Ray)",
+        "> ไฟล์นี้คือ **จุดเข้าหลัก (Hop 1 Entry Point)** สำหรับทั้ง AI (Neuro-Link Traversal) และมนุษย์ (Obsidian X-Ray) — คุมขนาดให้กระชับแม้สมองโตเกิน 1,000 ฉบับ",
         "",
         "## สถานะสมองปัจจุบัน",
         "",
         f"- อัปเดตล่าสุด: `{graph_data['built_at']}`",
         f"- นิวรอนทั้งหมด: **{meta['total_neurons']}** ฉบับ (AI Enriched: **{meta['ai_enriched_count']}**, ไซแนปส์รวม: **{meta['total_synapses']}** เส้น)",
+        f"- ประเภทเอกสาร: {type_summary}",
         f"- 🟢 Active: **{sc.get('active', 0)}** | 🟡 Amended: **{sc.get('amended', 0)}** | 🔴 Superseded: **{sc.get('superseded', 0)}** | 🔴 Cancelled: **{sc.get('cancelled', 0)}**",
         "- รายงานสุขภาพสมอง: [[BRAIN_HEALTH|🩺 BRAIN_HEALTH]] | ตารางเอกสารยกเลิก: [[CANCELLED_INDEX|🚫 CANCELLED_INDEX]]",
         "",
@@ -391,10 +442,17 @@ def _write_brain_map(vault_dir: Path, graph_data: Dict[str, Any], neurons: List[
     for topic, buckets in topics.items():
         lines.append(f"| {_wikilink(topic)} | {len(buckets['active'])} | {len(buckets['inactive'])} |")
 
+    lines.extend(["", "## 2. แผนที่รายปี (Year Hubs)", ""])
+    yr_chips = [
+        f"{_wikilink(f'ปี_{yr}', f'พ.ศ. {yr}')} ({len(b['active'])})"
+        for yr, b in years.items()
+    ]
+    lines.append(" · ".join(yr_chips) if yr_chips else "_ยังไม่มีข้อมูลปี_")
+
     lines.extend(
         [
             "",
-            "## 2. แผนที่มาตรา พ.ร.บ.จัดซื้อจัดจ้างฯ 2560 (Section Hubs)",
+            "## 3. แผนที่มาตรา พ.ร.บ.จัดซื้อจัดจ้างฯ 2560 (Section Hubs)",
             "",
         ]
     )
@@ -405,12 +463,12 @@ def _write_brain_map(vault_dir: Path, graph_data: Dict[str, Any], neurons: List[
     lines.append(" · ".join(sec_chips) if sec_chips else "_ยังไม่มีข้อมูลมาตรา_")
     lines.append("")
 
-    # Amendment & Supersession Chains (Goldmine for AI legal accuracy!)
+    # Amendment & Supersession Chains
     amendments = graph_data["chains"]["amendments"]
     supersessions = graph_data["chains"]["supersessions"]
 
     if amendments:
-        lines.extend(["## 3. สายโซ่การแก้ไขเพิ่มเติม (Amendment Chains)", ""])
+        lines.extend(["## 4. สายโซ่การแก้ไขเพิ่มเติม (Amendment Chains)", ""])
         for ch in amendments:
             base = by_id[ch["base_id"]]
             amenders = " → ".join(_wikilink(by_id[a["id"]].note_name) for a in ch["amended_by"] if a["id"] in by_id)
@@ -418,24 +476,126 @@ def _write_brain_map(vault_dir: Path, graph_data: Dict[str, Any], neurons: List[
         lines.append("")
 
     if supersessions:
-        lines.extend(["## 4. สายโซ่การยกเลิกและแทนที่ (Supersession Chains)", ""])
+        lines.extend(["## 5. สายโซ่การยกเลิกและแทนที่ (Supersession Chains)", ""])
         for ch in supersessions:
             old_n = by_id[ch["old_id"]]
             replacers = ", ".join(_wikilink(by_id[r["id"]].note_name) for r in ch["replaced_by"] if r["id"] in by_id)
             lines.append(f"- ~~{_wikilink(old_n.note_name)}~~ → **แทนที่โดย:** {replacers}")
         lines.append("")
 
+    # Core Statutory & Regulatory Pillars (compact & always visible at Hop 1)
+    core_ids = [
+        n.id
+        for n in neurons
+        if n.status in {"active", "amended"}
+        and n.lang == "th"
+        and n.doc_type in {"พ.ร.บ.", "ระเบียบ", "กฎกระทรวง"}
+    ]
     lines.extend(
         [
-            "## 5. สารบัญเอกสารที่มีผลบังคับใช้ทั้งหมด (Active & Amended)",
+            f"## 6. กฎหมายหลักที่มีผลบังคับใช้ (พ.ร.บ. / ระเบียบ / กฎกระทรวง — {len(core_ids)} ฉบับ)",
             "",
         ]
     )
-    active_ids = [n.id for n in neurons if n.status in {"active", "amended"}]
-    lines.extend(_render_hub_table_rows(active_ids, by_id))
+    if core_ids:
+        lines.extend(_render_hub_table_rows(core_ids, by_id))
+    else:
+        lines.append("_ยังไม่มีกฎหมายหลัก_")
     lines.append("")
 
+    # Latest 15 Circulars / Announcements / Manuals (full lists live in Topic/Year Hubs)
+    other_active = [
+        n.id
+        for n in neurons
+        if n.status in {"active", "amended"}
+        and n.doc_type not in {"พ.ร.บ.", "ระเบียบ", "กฎกระทรวง"}
+    ]
+    if other_active:
+        shown = other_active[:15]
+        lines.extend(
+            [
+                f"## 7. หนังสือเวียน / ประกาศ / คู่มือล่าสุด (แสดง {len(shown)} จาก {len(other_active)} ฉบับ — ดูทั้งหมดในฮับหัวข้อหรือรายปี)",
+                "",
+                *_render_hub_table_rows(shown, by_id),
+                "",
+            ]
+        )
+
     write_text_atomic(vault_dir / "00_MOC" / "BRAIN_MAP.md", "\n".join(lines))
+
+
+def write_daily_digest(
+    vault_dir: Path,
+    date_str: str,
+    enriched_ids: List[str],
+    graph_data: Dict[str, Any],
+    by_id: Dict[str, Neuron],
+) -> Path:
+    """Write 99_System/Daily_Digest/YYYY-MM-DD.md summarizing today's brain update."""
+    digest_dir = vault_dir / "99_System" / "Daily_Digest"
+    digest_dir.mkdir(parents=True, exist_ok=True)
+    meta = graph_data["meta"]
+    unenriched_remaining = len(graph_data["health"]["unenriched_active_neurons"])
+
+    lines = [
+        "---",
+        f'id: "DIGEST-{date_str}"',
+        f'date: "{date_str}"',
+        f"newly_enriched_count: {len(enriched_ids)}",
+        f"total_neurons: {meta['total_neurons']}",
+        "tags:",
+        "  - system/daily-digest",
+        "---",
+        "",
+        f"# 🗞️ Daily Brain Digest — {date_str}",
+        "",
+        f"- กลับไปที่ [[BRAIN_MAP|🧠 แผนที่สมอง (BRAIN_MAP)]] | [[BRAIN_HEALTH|🩺 สุขภาพสมอง]]",
+        f"- นิวรอนในสมองทั้งหมด: **{meta['total_neurons']}** ฉบับ (AI Enriched แล้ว **{meta['ai_enriched_count']}** ฉบับ, รอคิววิเคราะห์อีก **{unenriched_remaining}** ฉบับ)",
+        f"- วิเคราะห์เพิ่มวันนี้: **{len(enriched_ids)}** ฉบับ",
+        "",
+    ]
+
+    if enriched_ids:
+        lines.append("## 📌 สรุปกฎหมาย / หนังสือเวียนที่เพิ่มเข้าสมองวันนี้")
+        lines.append("")
+        for idx, nid in enumerate(enriched_ids, start=1):
+            n = by_id.get(nid)
+            if not n:
+                continue
+            lines.append(f"### {idx}. {_wikilink(n.note_name)}")
+            lines.append(
+                f"- **ประเภท:** {n.doc_type} | **ปี พ.ศ.:** {n.year_be or '-'} | **สถานะ:** {STATUS_BADGE.get(n.status, n.status)}"
+            )
+            if n.topics:
+                lines.append("- **หัวข้อ:** " + ", ".join(_wikilink(t) for t in n.topics))
+            if n.cites_sections:
+                shown_secs = n.cites_sections[:10]
+                sec_str = ", ".join(_wikilink(_sec_note_name(s), s) for s in shown_secs)
+                if len(n.cites_sections) > 10:
+                    sec_str += f" *(และอีก {len(n.cites_sections) - 10} มาตรา)*"
+                lines.append(f"- **อ้างถึง พ.ร.บ. 2560:** {sec_str}")
+            if n.summary_1line:
+                lines.append(f"- **สรุป:** {n.summary_1line}")
+            for kp in n.key_points[:3]:
+                lines.append(f"  - {kp}")
+            if n.amends:
+                lines.append(
+                    "- **แก้ไขเพิ่มเติม:** "
+                    + ", ".join(_wikilink(by_id[i].note_name) for i in n.amends if i in by_id)
+                )
+            if n.supersedes:
+                lines.append(
+                    "- **ยกเลิก/แทนที่:** "
+                    + ", ".join(_wikilink(by_id[i].note_name) for i in n.supersedes if i in by_id)
+                )
+            lines.append("")
+    else:
+        lines.append("_วันนี้ไม่มีเอกสารใหม่ที่ต้องวิเคราะห์เพิ่ม — อัปเดตดัชนีไซแนปส์และตรวจสุขภาพสมองเรียบร้อยแล้ว_")
+        lines.append("")
+
+    out_path = digest_dir / f"{date_str}.md"
+    write_text_atomic(out_path, "\n".join(lines))
+    return out_path
 
 
 def _write_cancelled_moc(vault_dir: Path, neurons: List[Neuron], by_id: Dict[str, Neuron]) -> None:
@@ -481,7 +641,7 @@ def _write_health_report(vault_dir: Path, graph_data: Dict[str, Any], by_id: Dic
         f"- จำนวนไซแนปส์รวม: **{meta['total_synapses']}**",
         f"- อัตรา AI Enrichment: **{meta['ai_enriched_count']} / {meta['status_counts'].get('active', 0) + meta['status_counts'].get('amended', 0) + meta['status_counts'].get('superseded', 0)}**",
         f"- โหนดลอย (Orphan Neurons): **{len(orphans)}**",
-        f"- นิวรอนที่ยังไม่ผ่าน AI Enrich: **{len(unenriched)}**",
+        f"- นิวรอนที่รอคิว AI Enrich: **{len(unenriched)}**",
         "",
     ]
     if orphans:
@@ -491,8 +651,8 @@ def _write_health_report(vault_dir: Path, graph_data: Dict[str, Any], by_id: Dic
                 lines.append(f"- {_wikilink(by_id[oid].note_name)} (`{oid}`)")
         lines.append("")
     if unenriched:
-        lines.append("## นิวรอนที่ยังไม่ผ่าน AI Enrich")
-        for uid in unenriched:
+        lines.append(f"## นิวรอนที่รอคิว AI Enrich (แสดงสูงสุด 30 จาก {len(unenriched)} ฉบับ)")
+        for uid in unenriched[:30]:
             if uid in by_id:
                 lines.append(f"- {_wikilink(by_id[uid].note_name)} (`{uid}`)")
         lines.append("")
@@ -504,6 +664,9 @@ def write_vault(
     vault_dir: Path,
     neurons: List[Neuron],
     graph_data: Dict[str, Any],
+    *,
+    daily_digest_ids: List[str] | None = None,
+    digest_date: str | None = None,
 ) -> Dict[str, int]:
     """Materialize the complete Obsidian Vault and neuro_graph.json."""
     by_id: Dict[str, Neuron] = {n.id: n for n in neurons}
@@ -525,9 +688,14 @@ def write_vault(
     # Write Cortex & Hub Neurons
     topic_hub_count = _write_topic_hubs(vault_dir, graph_data, by_id)
     section_hub_count = _write_section_hubs(vault_dir, graph_data, by_id)
+    year_hub_count = _write_year_hubs(vault_dir, graph_data, by_id)
     _write_brain_map(vault_dir, graph_data, neurons, by_id)
     _write_cancelled_moc(vault_dir, neurons, by_id)
     _write_health_report(vault_dir, graph_data, by_id)
+
+    if daily_digest_ids is not None:
+        date_label = digest_date or datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d")
+        write_daily_digest(vault_dir, date_label, daily_digest_ids, graph_data, by_id)
 
     # Write machine-readable Neuro-Link graph JSON
     write_text_atomic(
@@ -547,4 +715,5 @@ def write_vault(
         "memory_neurons": len(neurons),
         "topic_hubs": topic_hub_count,
         "section_hubs": section_hub_count,
+        "year_hubs": year_hub_count,
     }

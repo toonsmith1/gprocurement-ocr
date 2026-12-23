@@ -75,14 +75,14 @@ def detect_language(title: str, body: str) -> str:
 def detect_doc_type(title: str, category: str) -> str:
     t = unicodedata.normalize("NFC", title or "").strip().lower()
     c = unicodedata.normalize("NFC", category or "").strip().lower()
+    if "เวียน" in c or "circular" in c or re.search(r"กค\s*04\d+", t) or re.search(r"/\s*ว\s*\d+", t):
+        return "หนังสือเวียน"
     if "กฎกระทรวง" in t or "ministerial regulation" in t or "ministerial" in c:
         return "กฎกระทรวง"
-    if "ระเบียบกระทรวงการคลัง" in t or t.startswith("ระเบียบ") or "regulation_of_the_ministry" in c:
+    if t.startswith("ระเบียบ") or "ระเบียบ" in c or "regulation_of_the_ministry" in c or "regulation of the ministry" in t:
         return "ระเบียบ"
     if "คู่มือ" in t or "ราคากลาง" in c or "manual" in c:
         return "คู่มือ"
-    if "หนังสือเวียน" in c or "circular" in c or re.search(r"กค\s*04\d+", t) or re.search(r"/\s*ว\s*\d+", t):
-        return "หนังสือเวียน"
     if t.startswith("ประกาศ") or "announce" in c:
         return "ประกาศ"
     if t.startswith("พระราชบัญญัติ") or t.startswith("พ.ร.บ.") or "พระราชบัญญัติ" in c or (

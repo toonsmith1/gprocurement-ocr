@@ -85,10 +85,28 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Maximum number of uncached documents to send to AI in this run.",
     )
     parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=None,
+        help="Input directory containing category .md folders (default: ./output or OUTPUT_DIR in .env).",
+    )
+    parser.add_argument(
         "--vault-dir",
         type=Path,
         default=None,
         help="Output Obsidian vault directory (default: ./vault or VAULT_DIR in .env).",
+    )
+    parser.add_argument(
+        "--digest-ids",
+        type=str,
+        default=None,
+        help="Comma-separated neuron IDs newly enriched today to write 99_System/Daily_Digest/YYYY-MM-DD.md (pass '' for empty digest).",
+    )
+    parser.add_argument(
+        "--digest-date",
+        type=str,
+        default=None,
+        help="Date label YYYY-MM-DD for Daily Digest (default: today).",
     )
     parser.add_argument(
         "--env",
@@ -123,6 +141,11 @@ def build_config(args: argparse.Namespace) -> BrainConfig:
         model_override=args.model,
     )
 
+    output_dir = (
+        args.output_dir
+        if args.output_dir is not None
+        else _resolve_path(PROJECT_ROOT, os.getenv("OUTPUT_DIR", "output"))
+    )
     vault_dir = (
         args.vault_dir
         if args.vault_dir is not None
@@ -136,7 +159,7 @@ def build_config(args: argparse.Namespace) -> BrainConfig:
 
     return BrainConfig(
         project_root=PROJECT_ROOT,
-        output_dir=_resolve_path(PROJECT_ROOT, os.getenv("OUTPUT_DIR", "output")),
+        output_dir=output_dir,
         state_file=_resolve_path(PROJECT_ROOT, os.getenv("STATE_FILE", "state/processed.json")),
         vault_dir=vault_dir,
         enrichment_cache_file=_resolve_path(
@@ -184,7 +207,18 @@ def run(argv: Optional[List[str]] = None) -> int:
 
     resolve_bidirectional_synapses(neurons)
     graph_data = build_neuro_graph_json(neurons)
-    written = write_vault(config.vault_dir, neurons, graph_data)
+
+    digest_ids: Optional[List[str]] = None
+    if args.digest_ids is not None:
+        digest_ids = [x.strip() for x in args.digest_ids.split(",") if x.strip()]
+
+    written = write_vault(
+        config.vault_dir,
+        neurons,
+        graph_data,
+        daily_digest_ids=digest_ids,
+        digest_date=args.digest_date,
+    )
 
     elapsed = time.monotonic() - started
     meta = graph_data["meta"]
@@ -196,6 +230,7 @@ def run(argv: Optional[List[str]] = None) -> int:
     print(f"  Memory neurons     : {written['memory_neurons']} (🟢 active={sc.get('active', 0)}, 🟡 amended={sc.get('amended', 0)}, 🔴 superseded={sc.get('superseded', 0)}, 🔴 cancelled={sc.get('cancelled', 0)})")
     print(f"  Topic hubs         : {written['topic_hubs']} (00_MOC/หัวข้อ/)")
     print(f"  Section hubs       : {written['section_hubs']} (00_MOC/มาตรา/)")
+    print(f"  Year hubs          : {written['year_hubs']} (00_MOC/รายปี/)")
     print(f"  Total synapses     : {meta['total_synapses']}")
     print(f"  Amendment chains   : {len(graph_data['chains']['amendments'])}")
     print(f"  Supersession chains: {len(graph_data['chains']['supersessions'])}")
