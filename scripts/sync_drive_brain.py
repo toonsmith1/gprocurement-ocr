@@ -119,12 +119,21 @@ def _mime_for_file(path: Path) -> str:
         return "text/markdown"
     if suf == ".json":
         return "application/json"
+    if suf == ".css":
+        return "text/css"
     if suf == ".pdf":
         return "application/pdf"
     return "text/plain"
 
 
-def _sync_dir_to_drive(local_dir: Path, drive_folder_id: str, stats: Dict[str, int]) -> None:
+def _sync_dir_to_drive(
+    local_dir: Path,
+    drive_folder_id: str,
+    stats: Dict[str, int],
+    *,
+    in_obsidian: bool = False,
+    force_obsidian_config: bool = False,
+) -> None:
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
     children_list = _ls_folder(drive_folder_id)
@@ -143,6 +152,10 @@ def _sync_dir_to_drive(local_dir: Path, drive_folder_id: str, stats: Dict[str, i
         elif entry.is_file():
             existing = children_by_name.get(entry.name)
             if existing and existing.get("mimeType") != FOLDER_MIME:
+                # Never overwrite user's live Obsidian workspace/config once created on Drive
+                if in_obsidian and not force_obsidian_config:
+                    stats["unchanged"] += 1
+                    continue
                 remote_md5 = (existing.get("md5Checksum") or "").lower()
                 if remote_md5 and remote_md5 == _md5_file(entry):
                     stats["unchanged"] += 1
@@ -165,10 +178,21 @@ def _sync_dir_to_drive(local_dir: Path, drive_folder_id: str, stats: Dict[str, i
 
     for sub in subdirs:
         sub_id = _ensure_child_folder(drive_folder_id, sub.name, children_by_name)
-        _sync_dir_to_drive(sub, sub_id, stats)
+        _sync_dir_to_drive(
+            sub,
+            sub_id,
+            stats,
+            in_obsidian=in_obsidian or (sub.name == ".obsidian"),
+            force_obsidian_config=force_obsidian_config,
+        )
 
 
-def push_to_drive(brain_folder_name: str, vault_dir: Path) -> int:
+def push_to_drive(
+    brain_folder_name: str,
+    vault_dir: Path,
+    *,
+    force_obsidian_config: bool = False,
+) -> int:
     if not vault_dir.exists():
         print(f"ERROR: Vault directory not found: {vault_dir}", file=sys.stderr)
         return 1
@@ -184,7 +208,7 @@ def push_to_drive(brain_folder_name: str, vault_dir: Path) -> int:
     root_id = folder["id"]
     root_url = folder.get("webViewLink") or f"https://drive.google.com/drive/folders/{root_id}"
     stats = {"uploaded": 0, "updated": 0, "unchanged": 0}
-    _sync_dir_to_drive(vault_dir, root_id, stats)
+    _sync_dir_to_drive(vault_dir, root_id, stats, force_obsidian_config=force_obsidian_config)
 
     print(
         f"PUSH COMPLETE -> {brain_folder_name}/ ({root_id}): "
@@ -205,11 +229,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_push = sub.add_parser("push", help="Push local vault/ into separate Drive folder gprocurement-brain/")
     p_push.add_argument("--brain-folder", default=DEFAULT_BRAIN_FOLDER)
     p_push.add_argument("--vault-dir", type=Path, default=PROJECT_ROOT / "vault")
+    p_push.add_argument(
+        "--force-obsidian-config",
+        action="store_true",
+        help="Also overwrite existing .obsidian/ config files on Drive (default: create-if-missing only).",
+    )
 
     args = parser.parse_args(argv)
     if args.cmd == "pull":
         return pull_from_drive(args.source_folder, args.output_dir)
-    return push_to_drive(args.brain_folder, args.vault_dir)
+    return push_to_drive(
+        args.brain_folder,
+        args.vault_dir,
+        force_obsidian_config=args.force_obsidian_config,
+    )
 
 
 if __name__ == "__main__":

@@ -38,14 +38,16 @@ DEFAULT_OBSIDIAN_GRAPH_CONFIG: Dict[str, Any] = {
     "search": "",
     "showTags": False,
     "showAttachments": False,
-    "hideUnresolved": False,
+    "hideUnresolved": True,
     "showOrphans": True,
     "collapse-color-groups": False,
     "colorGroups": [
         {"query": "path:00_MOC", "color": {"a": 1, "rgb": 2450155}},
-        {"query": "tag:#status/active", "color": {"a": 1, "rgb": 1482068}},
-        {"query": "tag:#status/amended", "color": {"a": 1, "rgb": 14329120}},
+        {"query": "tag:#review/needs-check", "color": {"a": 1, "rgb": 16347926}},
         {"query": "tag:#status/superseded OR tag:#status/cancelled", "color": {"a": 1, "rgb": 14431557}},
+        {"query": "tag:#status/amended", "color": {"a": 1, "rgb": 14329120}},
+        {"query": "tag:#status/active", "color": {"a": 1, "rgb": 1482068}},
+        {"query": "path:99_System/Daily_Digest", "color": {"a": 1, "rgb": 9646826}},
     ],
     "collapse-display": False,
     "showArrow": True,
@@ -54,10 +56,93 @@ DEFAULT_OBSIDIAN_GRAPH_CONFIG: Dict[str, Any] = {
     "lineSizeMultiplier": 1,
     "collapse-forces": False,
     "centerStrength": 0.45,
-    "repelStrength": 12,
+    "repelStrength": 14,
     "linkStrength": 0.8,
-    "linkDistance": 220,
+    "linkDistance": 240,
 }
+
+DEFAULT_OBSIDIAN_BOOKMARKS: Dict[str, Any] = {
+    "items": [
+        {"type": "file", "ctime": 1766448000000, "path": "00_MOC/BRAIN_MAP.md", "title": "🧠 ศูนย์กลางสมอง (BRAIN_MAP)"},
+        {"type": "file", "ctime": 1766448000001, "path": "00_MOC/LEGAL_CHANGELOG.md", "title": "📜 ประวัติเปลี่ยนแปลงกฎหมาย"},
+        {"type": "file", "ctime": 1766448000002, "path": "00_MOC/CANCELLED_INDEX.md", "title": "🚫 เอกสารยกเลิก / ถูกแทนที่"},
+        {"type": "file", "ctime": 1766448000003, "path": "99_System/BRAIN_HEALTH.md", "title": "🩺 สุขภาพสมอง & Cascade Alert"},
+        {"type": "folder", "ctime": 1766448000004, "path": "99_System/Daily_Digest", "title": "🗞️ สรุปสมองรายวัน (07:00 น.)"},
+        {"type": "file", "ctime": 1766448000005, "path": "00_MOC/OBSIDIAN_XRAY_GUIDE.md", "title": "🔬 คู่มือสแกนสมอง Obsidian"},
+    ]
+}
+
+DEFAULT_OBSIDIAN_CORE_PLUGINS: Dict[str, bool] = {
+    "file-explorer": True,
+    "global-search": True,
+    "switcher": True,
+    "graph": True,
+    "backlink": True,
+    "outgoing-link": True,
+    "tag-pane": True,
+    "page-preview": True,
+    "outline": True,
+    "bookmarks": True,
+    "properties": True,
+    "canvas": True,
+    "word-count": False,
+    "daily-notes": False,
+}
+
+DEFAULT_OBSIDIAN_APPEARANCE: Dict[str, Any] = {
+    "cssTheme": "",
+    "enabledCssSnippets": ["neuro-xray"],
+    "showViewHeader": True,
+}
+
+DEFAULT_OBSIDIAN_APP_CONFIG: Dict[str, Any] = {
+    "readableLineLength": False,
+    "showFrontmatter": True,
+    "propertiesInDocument": "visible",
+    "defaultViewMode": "preview",
+    "livePreview": True,
+    "strictLineBreaks": False,
+}
+
+DEFAULT_NEURO_XRAY_CSS: str = """/* Neuro-Link Brain X-Ray Styling for Thai Public Procurement Vault */
+body {
+  --font-text: "Sarabun", "Noto Sans Thai", "Tahoma", -apple-system, BlinkMacSystemFont, sans-serif;
+  --line-height-normal: 1.7;
+}
+
+.markdown-preview-view table,
+.markdown-rendered table {
+  width: 100%;
+  font-size: 0.92em;
+  border-collapse: collapse;
+}
+
+.markdown-preview-view th,
+.markdown-rendered th {
+  text-align: left;
+  background-color: var(--background-secondary);
+}
+
+.callout[data-callout="danger"] {
+  --callout-color: 220, 38, 38;
+  border-left: 4px solid rgb(220, 38, 38);
+}
+
+.callout[data-callout="caution"] {
+  --callout-color: 249, 115, 22;
+  border-left: 4px solid rgb(249, 115, 22);
+}
+
+.callout[data-callout="warning"] {
+  --callout-color: 234, 179, 8;
+  border-left: 4px solid rgb(234, 179, 8);
+}
+
+.callout[data-callout="success"] {
+  --callout-color: 22, 163, 74;
+  border-left: 4px solid rgb(22, 163, 74);
+}
+"""
 
 
 def _now_iso() -> str:
@@ -811,6 +896,65 @@ def _write_health_report(vault_dir: Path, graph_data: Dict[str, Any], by_id: Dic
     write_text_atomic(vault_dir / "99_System" / "BRAIN_HEALTH.md", "\n".join(lines))
 
 
+def _write_xray_guide(vault_dir: Path) -> None:
+    """Write 00_MOC/OBSIDIAN_XRAY_GUIDE.md explaining how to inspect the Neuro-Link Brain in Obsidian."""
+    content = """---
+id: "GUIDE-OBSIDIAN-XRAY"
+hub_type: "guide"
+tags:
+  - hub/guide
+---
+
+# 🔬 คู่มือใช้ Obsidian เป็น “เครื่องสแกนสมอง” (Neuro-Link X-Ray)
+
+กลับไปที่ [[BRAIN_MAP|🧠 ศูนย์กลางสมอง (BRAIN_MAP)]] | [[LEGAL_CHANGELOG|📜 ประวัติเปลี่ยนแปลงกฎหมาย]] | [[BRAIN_HEALTH|🩺 สุขภาพสมอง]]
+
+---
+
+## 1. ความหมายของสีจุดประสาทใน Graph View (กด `Ctrl+G` หรือ `Cmd+G`)
+| สี | ความหมาย | ตัวกรอง (Search Filter) |
+|---|---|---|
+| 🔵 **น้ำเงิน** | จุดศูนย์กลางสมอง & ฮับ (`BRAIN_MAP`, หัวข้อ, มาตรา, รายปี) | `path:00_MOC` |
+| 🟢 **เขียว** | กฎหมาย/หนังสือเวียนที่ **มีผลบังคับใช้** | `tag:#status/active` |
+| 🟡 **เหลือง** | มีผลบังคับใช้ แต่ **มีการแก้ไขเพิ่มเติม** (ต้องอ่านควบคู่ฉบับแก้) | `tag:#status/amended` |
+| 🟠 **ส้ม** | หนังสือเวียนเก่าที่ **ควรตรวจทานความทันสมัย** (Cascade Warning) | `tag:#review/needs-check` |
+| 🔴 **แดง** | **ยกเลิก / ถูกแทนที่แล้ว** (เก็บเนื้อหาไว้ตรวจสัญญาเก่าเท่านั้น) | `tag:#status/superseded OR tag:#status/cancelled` |
+| 🟣 **ม่วง** | สรุปอัปเดตสมองรายวันทุกเช้า 07:00 น. | `path:99_System/Daily_Digest` |
+
+## 2. ท่าสแกนสมองที่ใช้บ่อยที่สุด (3 ท่าหลัก)
+1. **สแกนภาพรวมทั้งสมอง (Global Graph):** กด `Ctrl+G` / `Cmd+G` — ลองพิมพ์ `path:01_เอกสาร` เพื่อซ่อนฮับแล้วดูเฉพาะสายใยกฎหมายชนกฎหมาย
+2. **สแกนเจาะลึกเฉพาะฉบับ (Local Graph — แนะนำที่สุด!):**
+   - เปิดโน้ตกฎหมายที่สนใจ (เช่น ระเบียบ 2560 หรือ มาตรา 56)
+   - กด `Ctrl+P` / `Cmd+P` → พิมพ์ `Open local graph`
+   - ปรับ **Depth = 2** จะเห็นกฎหมายแม่บท + ฉบับแก้ไข + หนังสือเวียนที่เกี่ยวข้องทั้งหมดในจอเดียว
+3. **เปิดทางลัดจากแถบ Bookmarks (ซ้ายมือ):** ตั้งปักหมุดไว้ให้ครบ 6 จุดหลักแล้ว (BRAIN_MAP, LEGAL_CHANGELOG, CANCELLED_INDEX, BRAIN_HEALTH, Daily_Digest, คู่มือนี้)
+
+## 3. จดบันทึกส่วนตัวได้อย่างปลอดภัย
+- ทุกโน้ตเอกสารมีหัวข้อ **`## บันทึกส่วนตัว (My Notes)`**
+- คุณสามารถพิมพ์บันทึกเคสงานจริง คำวินิจฉัย หรือข้อสังเกตในส่วนนี้ได้เลย — สคริปต์อัปเดตรายวัน 07:00 น. จะ **ไม่เขียนทับ** ข้อความของคุณ
+"""
+    write_text_atomic(vault_dir / "00_MOC" / "OBSIDIAN_XRAY_GUIDE.md", content)
+
+
+def _init_obsidian_xray_config(vault_dir: Path) -> None:
+    """Create default .obsidian/ X-Ray presets ONLY when each file does not already exist."""
+    obs_dir = vault_dir / ".obsidian"
+    json_presets = {
+        obs_dir / "graph.json": DEFAULT_OBSIDIAN_GRAPH_CONFIG,
+        obs_dir / "bookmarks.json": DEFAULT_OBSIDIAN_BOOKMARKS,
+        obs_dir / "core-plugins.json": DEFAULT_OBSIDIAN_CORE_PLUGINS,
+        obs_dir / "appearance.json": DEFAULT_OBSIDIAN_APPEARANCE,
+        obs_dir / "app.json": DEFAULT_OBSIDIAN_APP_CONFIG,
+    }
+    for path, payload in json_presets.items():
+        if not path.exists():
+            write_text_atomic(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+
+    css_path = obs_dir / "snippets" / "neuro-xray.css"
+    if not css_path.exists():
+        write_text_atomic(css_path, DEFAULT_NEURO_XRAY_CSS)
+
+
 def write_vault(
     vault_dir: Path,
     neurons: List[Neuron],
@@ -845,6 +989,7 @@ def write_vault(
     _write_brain_map(vault_dir, graph_data, neurons, by_id)
     _write_cancelled_moc(vault_dir, neurons, by_id)
     _write_legal_changelog(vault_dir, changelog_history or [], by_id)
+    _write_xray_guide(vault_dir)
     _write_health_report(vault_dir, graph_data, by_id)
 
     if daily_digest_ids is not None:
@@ -864,13 +1009,8 @@ def write_vault(
         json.dumps(graph_data, ensure_ascii=False, indent=2) + "\n",
     )
 
-    # Initialize Obsidian X-Ray graph color preset ONLY if user hasn't created one yet
-    obs_graph_path = vault_dir / ".obsidian" / "graph.json"
-    if not obs_graph_path.exists():
-        write_text_atomic(
-            obs_graph_path,
-            json.dumps(DEFAULT_OBSIDIAN_GRAPH_CONFIG, ensure_ascii=False, indent=2) + "\n",
-        )
+    # Initialize Obsidian X-Ray presets (graph colors, bookmarks, plugins, CSS) ONLY if absent
+    _init_obsidian_xray_config(vault_dir)
 
     return {
         "memory_neurons": len(neurons),
