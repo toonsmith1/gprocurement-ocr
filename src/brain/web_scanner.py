@@ -319,6 +319,7 @@ table.catalog tr:hover { background: var(--card); cursor: pointer; }
         <button class="hud-btn active" id="toggle3D" title="สลับโหมดหมุน 3D Hologram / 2D แบน">🧊 โหมด 3D</button>
         <button class="hud-btn active" id="toggleOrbit" title="หมุนทรงกลมสมองอัตโนมัติ">🌀 หมุนอัตโนมัติ</button>
         <button class="hud-btn active" id="toggleHubs">🔵 Hubs</button>
+        <button class="hud-btn" id="toggleInactive" title="แสดง/ซ่อนเอกสารที่ยกเลิกหรือถูกแทนที่แล้ว (ซ่อนเป็นค่าเริ่มต้น)">🔴 แสดงยกเลิก</button>
         <button class="hud-btn active" id="togglePulses" title="แสงสัญญาณประสาทวิ่งตามไซแนปส์">✨ สัญญาณ</button>
         <button class="hud-btn" id="toggleLocal">🎯 Local</button>
         <button class="hud-btn" id="zoomIn" title="ซูมเข้า">＋</button>
@@ -492,7 +493,14 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
 
   // View State
   let filterStatus = "all", filterType = "all", filterTopic = "all", filterYear = "all", searchQuery = "";
-  let is3D = true, autoOrbit = true, showHubs = true, showPulses = true, localOnly = false, selectedId = null;
+  let is3D = true, autoOrbit = true, showHubs = true, showInactive = false, showPulses = true, localOnly = false, selectedId = null;
+
+  function isNodeVisible(n) {
+    if (!n) return false;
+    if (!showHubs && n._isHub) return false;
+    if (!showInactive && !n._isHub && (n.status === "cancelled" || n.status === "superseded")) return false;
+    return true;
+  }
 
   function docColor(d) {
     if (d._isHub) return "#3b82f6";
@@ -625,7 +633,8 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
     for (let h = 0; h < maxHops; h++) {
       const next = [];
       gEdges.forEach(e => {
-        if (!showHubs && e.kind === "topic") return;
+        const a = gNodeById[e.source], b = gNodeById[e.target];
+        if (!isNodeVisible(a) || !isNodeVisible(b)) return;
         if (frontier.includes(e.source) && !visited.has(e.target)) { visited.add(e.target); next.push(e.target); }
         if (frontier.includes(e.target) && !visited.has(e.source)) { visited.add(e.source); next.push(e.source); }
       });
@@ -683,7 +692,7 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
 
   function stepPhysics() {
     if (simEnergy < 0.008 && !draggingNode) return;
-    const activeNodes = gNodes.filter(n => showHubs || !n._isHub);
+    const activeNodes = gNodes.filter(isNodeVisible);
     for (let i = 0; i < activeNodes.length; i++) {
       const a = activeNodes[i];
       for (let j = i + 1; j < activeNodes.length; j++) {
@@ -703,8 +712,8 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
       else a.vz = 0;
     }
     gEdges.forEach(e => {
-      if (!showHubs && e.kind === "topic") return;
       const a = gNodeById[e.source], b = gNodeById[e.target];
+      if (!isNodeVisible(a) || !isNodeVisible(b)) return;
       const dx = b.x - a.x, dy = b.y - a.y, dz = is3D ? (b.z - a.z) : 0;
       const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
       const targetLen = e.kind === "topic" ? 135 : (e.kind === "related" ? 115 : 85);
@@ -797,14 +806,14 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
     const visibleNodes = [];
     gNodes.forEach(n => {
       n._p = projectNode(n, w, h);
-      if (showHubs || !n._isHub) visibleNodes.push(n);
+      if (isNodeVisible(n)) visibleNodes.push(n);
     });
 
     const matchedIds = new Set(allDocs.filter(matchesFilter).map(d => d.id));
     const localSet = (localOnly && selectedId) ? getNeighborhood(selectedId, 2) : null;
 
     // Sort edges back-to-front by average Z
-    const visibleEdges = gEdges.filter(e => showHubs || e.kind !== "topic");
+    const visibleEdges = gEdges.filter(e => isNodeVisible(gNodeById[e.source]) && isNodeVisible(gNodeById[e.target]));
     if (is3D) {
       visibleEdges.sort((e1, e2) => {
         const z1 = (gNodeById[e1.source]._p.z + gNodeById[e1.target]._p.z) * 0.5;
@@ -874,6 +883,7 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
         p.t = (p.t + p.speed) % 1;
         const e = p.edge;
         const a = gNodeById[e.source], b = gNodeById[e.target];
+        if (!isNodeVisible(a) || !isNodeVisible(b)) return;
         if (localSet && !(localSet.has(a.id) && localSet.has(b.id))) return;
         const pa = a._p, pb = b._p;
         const cp = screenQuadCP(pa, pb, e.curveSign);
@@ -985,7 +995,7 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
   // Hit testing in projected screen space (front-most node first!)
   function hitTest(sx, sy) {
     const candidates = gNodes
-      .filter(n => showHubs || !n._isHub)
+      .filter(isNodeVisible)
       .sort((a, b) => a._p.z - b._p.z); // nearest first
     for (const n of candidates) {
       const p = n._p;
@@ -1197,6 +1207,13 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
   }
 
   function selectNode(id, panTo = true, openInspector = true) {
+    const targetNode = gNodeById[id];
+    if (targetNode && !targetNode._isHub && (targetNode.status === "cancelled" || targetNode.status === "superseded") && !showInactive) {
+      showInactive = true;
+      const btn = document.getElementById("toggleInactive");
+      btn.classList.add("active");
+      btn.textContent = "🔴 ซ่อนยกเลิก";
+    }
     selectedId = id;
     if (panTo) focusCameraOn(id);
     renderDocList();
@@ -1410,6 +1427,11 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
       document.querySelectorAll("#statusFilters .chip").forEach(c => c.classList.remove("active"));
       ch.classList.add("active");
       filterStatus = ch.dataset.status;
+      if (filterStatus === "inactive" && !showInactive) {
+        showInactive = true;
+        document.getElementById("toggleInactive").classList.add("active");
+        simEnergy = 0.45;
+      }
       renderDocList();
     });
   });
@@ -1418,6 +1440,12 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
   yearSel.onchange = () => { filterYear = yearSel.value; renderDocList(); };
   document.getElementById("toggleHubs").onclick = e => {
     showHubs = !showHubs; e.target.classList.toggle("active", showHubs); simEnergy = 0.5;
+  };
+  document.getElementById("toggleInactive").onclick = e => {
+    showInactive = !showInactive;
+    e.target.classList.toggle("active", showInactive);
+    e.target.textContent = showInactive ? "🔴 ซ่อนยกเลิก" : "🔴 แสดงยกเลิก";
+    simEnergy = 0.5;
   };
   document.getElementById("togglePulses").onclick = e => {
     showPulses = !showPulses; e.target.classList.toggle("active", showPulses);

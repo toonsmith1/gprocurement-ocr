@@ -36,7 +36,7 @@ STATUS_BADGE: Dict[str, str] = {
 
 DEFAULT_OBSIDIAN_GRAPH_CONFIG: Dict[str, Any] = {
     "collapse-filter": False,
-    "search": "",
+    "search": "-tag:#status/cancelled -tag:#status/superseded",
     "showTags": False,
     "showAttachments": False,
     "hideUnresolved": True,
