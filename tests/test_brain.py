@@ -421,6 +421,53 @@ class TestLegalLifecycleMechanisms(unittest.TestCase):
             self.assertIn("LEGAL_CHANGELOG", changelog_md)
             self.assertIn("การเปลี่ยนแปลงสถานะกฎหมายวันนี้", digest_md)
 
+    def test_ignore_and_redirect_override(self) -> None:
+        from src.brain.graph import apply_ignore_and_redirect_overrides
+
+        n_act = Neuron(
+            id="ACT-2560-00000001", uuid="00000001-0000-0000-0000-000000000099",
+            note_name="พ.ร.บ. 2560", title="พระราชบัญญัติ พ.ศ. 2560",
+            category="พระราชบัญญัติ", doc_type="พ.ร.บ.", lang="th", status="active",
+            doc_no="", doc_date="2017-02-24", year_be=2560, edition=1,
+            source_url="", source_filename="", source_md_path="act.md", pages=30,
+            content_hash="h0", body_markdown="มาตรา 5", topics=["วิธีเฉพาะเจาะจง"],
+        )
+        n_en = Neuron(
+            id="MR-2560-3dc318be", uuid="3dc318be-0000-0000-0000-000000000099",
+            note_name="Ministerial Regulation Budget", title="Ministerial Regulation Prescribing of Budget",
+            category="กฎกระทรวง", doc_type="กฎกระทรวง", lang="en", status="active",
+            doc_no="", doc_date="2017-08-23", year_be=2560, edition=1,
+            source_url="", source_filename="", source_md_path="en.md", pages=2,
+            content_hash="h1", body_markdown="Section 5", topics=["วิธีเฉพาะเจาะจง"],
+            related=["MR-2569-5fa2c834"],
+        )
+        n_mr = Neuron(
+            id="MR-2569-5fa2c834", uuid="5fa2c834-0000-0000-0000-000000000099",
+            note_name="กฎกระทรวง พ.ศ. 2569", title="กฎกระทรวง พ.ศ. 2569",
+            category="กฎกระทรวง", doc_type="กฎกระทรวง", lang="th", status="active",
+            doc_no="", doc_date="2026-01-01", year_be=2569, edition=1,
+            source_url="", source_filename="", source_md_path="mr.md", pages=2,
+            content_hash="h2", body_markdown="มาตรา 5", topics=["วิธีเฉพาะเจาะจง"],
+            cites_sections=["มาตรา 5"], related=["MR-2560-3dc318be"],
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            ov = Path(td) / "legal_overrides.yaml"
+            ov.write_text(
+                "overrides:\n"
+                "  MR-2560-3dc318be:\n"
+                "    ignore: true\n"
+                '    redirect_links_to: "ACT-2560-00000001"\n',
+                encoding="utf-8",
+            )
+            kept, ignored_cnt = apply_ignore_and_redirect_overrides([n_act, n_en, n_mr], ov)
+            self.assertEqual(ignored_cnt, 1)
+            self.assertEqual([n.id for n in kept], ["ACT-2560-00000001", "MR-2569-5fa2c834"])
+            resolve_bidirectional_synapses(kept)
+            self.assertNotIn("MR-2560-3dc318be", n_mr.related)
+            self.assertIn("ACT-2560-00000001", n_mr.related)
+            self.assertIn("MR-2569-5fa2c834", n_act.related)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -977,6 +977,14 @@ def write_vault(
             graph_data["nodes"][n.id]["vault_path"] = n.vault_rel_path
 
     # Write Memory Neurons (preserving any user notes in existing files)
+    expected_doc_paths = {n.vault_rel_path for n in neurons}
+    docs_root = vault_dir / "01_เอกสาร"
+    if docs_root.exists():
+        for existing_md in docs_root.rglob("*.md"):
+            rel_posix = existing_md.relative_to(vault_dir).as_posix()
+            if rel_posix not in expected_doc_paths:
+                existing_md.unlink(missing_ok=True)
+
     for n in neurons:
         target_path = vault_dir / n.vault_rel_path
         user_notes = _extract_existing_user_notes(target_path)

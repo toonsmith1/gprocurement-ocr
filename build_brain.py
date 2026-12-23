@@ -28,6 +28,7 @@ from dotenv import load_dotenv
 
 from src.brain.ai_linker import AiLegalLinker, resolve_llm_settings
 from src.brain.graph import (
+    apply_ignore_and_redirect_overrides,
     apply_legal_overrides,
     build_neuro_graph_json,
     compute_and_record_changelog,
@@ -228,6 +229,7 @@ def run(argv: Optional[List[str]] = None) -> int:
         logger.error("%s", exc)
         return 2
 
+    neurons, ignored_count = apply_ignore_and_redirect_overrides(neurons, config.overrides_file)
     resolve_bidirectional_synapses(neurons)
     overrides_applied = apply_legal_overrides(neurons, config.overrides_file)
     cascade_flagged = compute_cascade_stale_warnings(neurons)
@@ -269,7 +271,7 @@ def run(argv: Optional[List[str]] = None) -> int:
     print(f"  Total synapses     : {meta['total_synapses']}")
     print(f"  Amendment chains   : {len(graph_data['chains']['amendments'])}")
     print(f"  Supersession chains: {len(graph_data['chains']['supersessions'])}")
-    print(f"  Lifecycle guards   : overrides={overrides_applied}, cascade_needs_review={cascade_flagged}, legal_changes_today={len(today_legal_events)}")
+    print(f"  Lifecycle guards   : overrides={overrides_applied}, ignored={ignored_count}, cascade_needs_review={cascade_flagged}, legal_changes_today={len(today_legal_events)}")
     print(f"  AI enrichment      : cached={from_cache}, api_calls={called_api}, failed={failed}")
     print(f"  Cortex entry point : {config.vault_dir / '00_MOC' / 'BRAIN_MAP.md'}")
     print(f"  Legal changelog    : {config.vault_dir / '00_MOC' / 'LEGAL_CHANGELOG.md'}")

@@ -22,5 +22,13 @@
 #       - "REG-2570-yyyyyyyy"
 #     effective_date: "2570-01-01"
 #     reason: "แก้ไขเพิ่มเติมข้อ 56 ตามระเบียบกระทรวงการคลัง ฉบับที่ 4"
+#
+#   <ID>:
+#     ignore: true
+#     redirect_links_to: "ACT-2560-f764eeef"   # ย้ายเส้นเชื่อมทั้งหมดไปหากฎหมายหลักแทน
 
-overrides: {}
+overrides:
+  MR-2560-3dc318be:
+    ignore: true
+    redirect_links_to: "ACT-2560-f764eeef"
+    reason: "ฉบับแปลภาษาอังกฤษ (Ministerial Regulation Prescribing of Budget for Procurement) — ซ่อนออกจากสมองและย้ายเส้นเชื่อมไปยัง พ.ร.บ.จัดซื้อจัดจ้างฯ พ.ศ. 2560 แทน"

@@ -435,12 +435,129 @@ def resolve_bidirectional_synapses(neurons: List[Neuron]) -> None:
             if src.id not in tgt.amends and src.id not in tgt.supersedes:
                 _add_unique(tgt.related, src.id)
 
+    # Link active/amended Thai subordinate laws (กฎกระทรวง / ระเบียบ) citing Act sections to the Thai parent Act
+    thai_acts = [n for n in neurons if n.doc_type == "พ.ร.บ." and n.lang == "th" and n.status in {"active", "amended"}]
+    if thai_acts:
+        primary_act = sorted(thai_acts, key=_chrono_key)[0]
+        for n in neurons:
+            if (
+                n.id != primary_act.id
+                and n.lang == "th"
+                and n.doc_type in {"กฎกระทรวง", "ระเบียบ"}
+                and n.status in {"active", "amended"}
+                and n.cites_sections
+            ):
+                _add_unique(n.related, primary_act.id)
+                _add_unique(primary_act.related, n.id)
+
     # Sort amendment & supersession timelines chronologically (oldest -> newest)
     for n in neurons:
         if len(n.amended_by) > 1:
             n.amended_by.sort(key=lambda nid: _chrono_key(by_id[nid]))
         if len(n.superseded_by) > 1:
             n.superseded_by.sort(key=lambda nid: _chrono_key(by_id[nid]))
+
+
+def apply_ignore_and_redirect_overrides(
+    neurons: List[Neuron],
+    overrides_file: Optional[Path],
+) -> Tuple[List[Neuron], int]:
+    """Remove neurons marked `ignore: true` in legal_overrides.yaml and optionally redirect all their links.
+
+    Must run after AI enrichment (so cached links are populated) and before resolve_bidirectional_synapses.
+    """
+    if overrides_file is None or not overrides_file.exists():
+        return neurons, 0
+    try:
+        raw = yaml.safe_load(overrides_file.read_text(encoding="utf-8")) or {}
+    except (yaml.YAMLError, OSError) as exc:
+        logger.warning("Failed reading legal overrides %s: %s", overrides_file, exc)
+        return neurons, 0
+
+    overrides_map = raw.get("overrides") if isinstance(raw, dict) else None
+    if not isinstance(overrides_map, dict) or not overrides_map:
+        return neurons, 0
+
+    by_id: Dict[str, Neuron] = {n.id: n for n in neurons}
+    by_uuid: Dict[str, Neuron] = {n.uuid.lower(): n for n in neurons}
+
+    def _resolve_ref(ref: str) -> Optional[Neuron]:
+        key = str(ref).strip()
+        return by_id.get(key) or by_uuid.get(key.lower())
+
+    ignored_ids: Set[str] = set()
+    redirect_map: Dict[str, str] = {}
+
+    for key, spec in overrides_map.items():
+        if not isinstance(spec, dict) or not spec.get("ignore"):
+            continue
+        neuron = _resolve_ref(key)
+        if neuron is None:
+            continue
+        ignored_ids.add(neuron.id)
+        redir_ref = str(spec.get("redirect_links_to") or "").strip()
+        if redir_ref:
+            tgt = _resolve_ref(redir_ref)
+            if tgt is not None and tgt.id != neuron.id:
+                redirect_map[neuron.id] = tgt.id
+
+    if not ignored_ids:
+        return neurons, 0
+
+    def _add_unique(lst: List[str], val: str) -> None:
+        if val not in lst:
+            lst.append(val)
+
+    # Carry outgoing links from ignored neurons onto the redirect target's neighbors
+    for ig_id, tgt_id in redirect_map.items():
+        ig_neuron = by_id[ig_id]
+        tgt_neuron = by_id[tgt_id]
+        for neighbor_id in ig_neuron.related + ig_neuron.amends + ig_neuron.supersedes:
+            if neighbor_id in ignored_ids or neighbor_id == tgt_id or neighbor_id not in by_id:
+                continue
+            _add_unique(by_id[neighbor_id].related, tgt_id)
+            _add_unique(tgt_neuron.related, neighbor_id)
+
+    # Rewire incoming links on all kept neurons and drop references to ignored IDs
+    kept: List[Neuron] = []
+    for n in neurons:
+        if n.id in ignored_ids:
+            continue
+        new_amends: List[str] = []
+        new_supersedes: List[str] = []
+        new_related: List[str] = []
+
+        for tid in n.amends:
+            if tid in ignored_ids:
+                redir = redirect_map.get(tid)
+                if redir and redir != n.id:
+                    _add_unique(new_related, redir)
+            else:
+                _add_unique(new_amends, tid)
+
+        for tid in n.supersedes:
+            if tid in ignored_ids:
+                redir = redirect_map.get(tid)
+                if redir and redir != n.id:
+                    _add_unique(new_related, redir)
+            else:
+                _add_unique(new_supersedes, tid)
+
+        for tid in n.related:
+            if tid in ignored_ids:
+                redir = redirect_map.get(tid)
+                if redir and redir != n.id:
+                    _add_unique(new_related, redir)
+            else:
+                _add_unique(new_related, tid)
+
+        n.amends = new_amends
+        n.supersedes = new_supersedes
+        n.related = new_related
+        kept.append(n)
+
+    logger.info("Ignored %d neuron(s) via legal_overrides.yaml (redirected=%d)", len(ignored_ids), len(redirect_map))
+    return kept, len(ignored_ids)
 
 
 def apply_legal_overrides(neurons: List[Neuron], overrides_file: Optional[Path]) -> int:
@@ -475,7 +592,7 @@ def apply_legal_overrides(neurons: List[Neuron], overrides_file: Optional[Path])
     valid_statuses = {"active", "amended", "superseded", "cancelled"}
 
     for key, spec in overrides_map.items():
-        if not isinstance(spec, dict):
+        if not isinstance(spec, dict) or spec.get("ignore"):
             continue
         neuron = _resolve_ref(key)
         if neuron is None:
