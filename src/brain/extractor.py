@@ -166,13 +166,96 @@ def extract_circular_refs(text: str, own_doc_no: str = "") -> List[str]:
 
 
 def extract_rule_topics(title: str, body: str) -> List[str]:
-    """Deterministic topic tagging against CONTROLLED_TOPICS."""
-    haystack = unicodedata.normalize("NFC", f"{title}\n{body[:3000]}").lower()
-    matched: List[str] = []
-    for topic in CONTROLLED_TOPICS:
+    """Deterministic, title-prioritized topic tagging with П.ร.บ. 2560 chapter isolation.
+
+    Prevents:
+      1. Passing boilerplate mentions (e.g. 'ผู้ประกอบการ ที่ปรึกษา หรือผู้ให้บริการ')
+         from falsely tagging unrelated circulars as Consultant Hiring.
+      2. Chapter 7 Consultant Hiring (มาตรา 69-78) and Chapter 8 Design/Supervision
+         (มาตรา 79-92) from being mixed into Chapter 6 General Procurement Methods
+         ('วิธีคัดเลือกและเชิญชวนทั่วไป' / 'วิธีเฉพาะเจาะจง', มาตรา 55-56).
+    """
+    norm_title = unicodedata.normalize("NFC", title or "").lower()
+    norm_body = unicodedata.normalize("NFC", (body or "")[:4000]).lower()
+
+    # Specific cues for consultant body matching so single boilerplate mentions don't trigger
+    strong_body_cues: Dict[str, Tuple[str, ...]] = {
+        "ที่ปรึกษาและการขึ้นทะเบียนที่ปรึกษา": (
+            "จ้างที่ปรึกษา",
+            "ขึ้นทะเบียนที่ปรึกษา",
+            "ศูนย์ข้อมูลที่ปรึกษา",
+            "ค่าจ้างที่ปรึกษา",
+            "registration as consultants",
+            "hiring of consultant",
+        ),
+        "งานจ้างออกแบบและควบคุมงานก่อสร้าง": (
+            "งานจ้างออกแบบ",
+            "ออกแบบหรือควบคุมงานก่อสร้าง",
+            "ควบคุมงานก่อสร้าง",
+            "อัตราค่าจ้างผู้ให้บริการ",
+            "design or construction work supervision",
+        ),
+    }
+
+    scored: List[Tuple[int, int, str]] = []
+    for idx, topic in enumerate(CONTROLLED_TOPICS):
         kws = TOPIC_KEYWORDS.get(topic, ())
-        if any(kw.lower() in haystack for kw in kws):
-            matched.append(topic)
+        if not kws:
+            continue
+        score = 0
+        # Title match carries decisive weight
+        if any(kw.lower() in norm_title for kw in kws):
+            score += 10
+
+        # Body matches
+        body_kws = strong_body_cues.get(topic, kws)
+        body_hits = 0
+        for kw in body_kws:
+            cnt = norm_body.count(kw.lower())
+            if cnt > 0:
+                body_hits += min(cnt, 3)
+
+        # Require stronger evidence in body if not in title
+        if topic in strong_body_cues:
+            if body_hits >= 2:
+                score += min(body_hits, 5)
+        elif body_hits >= 1:
+            score += min(body_hits, 4)
+
+        if score > 0:
+            scored.append((score, -idx, topic))
+
+    scored.sort(reverse=True)
+    matched = [topic for _, _, topic in scored]
+
+    # Statutory Chapter Isolation (พ.ร.บ. 2560 หมวด 6 vs หมวด 7 vs หมวด 8):
+    ch6_methods = {"วิธีคัดเลือกและเชิญชวนทั่วไป", "วิธีเฉพาะเจาะจง"}
+    is_ch7_consultant = (
+        ("ที่ปรึกษา" in norm_title or "consultant" in norm_title)
+        and "วงเงินการจัดซื้อจัดจ้างพัสดุ" not in norm_title
+    )
+    is_ch8_design = (
+        "ออกแบบหรือควบคุมงาน" in norm_title
+        or "งานจ้างออกแบบ" in norm_title
+        or "ควบคุมงานก่อสร้าง" in norm_title
+        or "design or construction work supervision" in norm_title
+    )
+
+    if is_ch7_consultant:
+        matched = [t for t in matched if t not in ch6_methods]
+        if "ที่ปรึกษาและการขึ้นทะเบียนที่ปรึกษา" in matched:
+            matched.remove("ที่ปรึกษาและการขึ้นทะเบียนที่ปรึกษา")
+        matched.insert(0, "ที่ปรึกษาและการขึ้นทะเบียนที่ปรึกษา")
+
+    if is_ch8_design:
+        matched = [
+            t for t in matched
+            if t not in ch6_methods and t != "ที่ปรึกษาและการขึ้นทะเบียนที่ปรึกษา"
+        ]
+        if "งานจ้างออกแบบและควบคุมงานก่อสร้าง" in matched:
+            matched.remove("งานจ้างออกแบบและควบคุมงานก่อสร้าง")
+        matched.insert(0, "งานจ้างออกแบบและควบคุมงานก่อสร้าง")
+
     if not matched:
         matched.append("แนวทางปฏิบัติและข้อหารือทั่วไป")
     return matched[:4]

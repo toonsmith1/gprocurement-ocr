@@ -54,6 +54,25 @@ class TestBrainExtractor(unittest.TestCase):
         self.assertIn("พ.ศ. 2566", name)
         self.assertIn("(ฉบับที่ 4)", name)
 
+    def test_chapter7_consultant_isolation_from_chapter6(self) -> None:
+        # Consultant hiring (Chapter 7, Sec 69-78) mentions the same 3 method names
+        # but must NEVER be lumped into Chapter 6 general methods (Sec 55-56)!
+        topics = extract_rule_topics(
+            "แนวทางการจ้างที่ปรึกษา",
+            "อาศัยอำนาจตามมาตรา 69 มาตรา 70 การจ้างที่ปรึกษาทำได้ 3 วิธี คือ วิธีประกาศเชิญชวนทั่วไป วิธีคัดเลือก และวิธีเฉพาะเจาะจง",
+        )
+        self.assertEqual(topics[0], "ที่ปรึกษาและการขึ้นทะเบียนที่ปรึกษา")
+        self.assertNotIn("วิธีคัดเลือกและเชิญชวนทั่วไป", topics)
+        self.assertNotIn("วิธีเฉพาะเจาะจง", topics)
+
+        # Unrelated circular mentioning 'ที่ปรึกษา' once in passing boilerplate must NOT be tagged as consultant hiring
+        debar_topics = extract_rule_topics(
+            "การกำหนดแบบแจ้งผู้ทิ้งงาน",
+            "การแจ้งเวียนชื่อผู้ทิ้งงานตามมาตรา 109 ให้ครอบคลุมผู้ประกอบการ ที่ปรึกษา หรือผู้รับจ้างที่ทิ้งงาน",
+        )
+        self.assertIn("การทิ้งงาน", debar_topics)
+        self.assertNotIn("ที่ปรึกษาและการขึ้นทะเบียนที่ปรึกษา", debar_topics)
+
 
 class TestBidirectionalGraphAndVaultWriter(unittest.TestCase):
     def _make_neuron(

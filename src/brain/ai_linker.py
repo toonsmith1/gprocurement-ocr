@@ -51,6 +51,7 @@ SYSTEM_PROMPT = """คุณคือผู้เชี่ยวชาญกฎ�
 
 กฎสำคัญ:
 1. เลือก topics เฉพาะจากรายการ CONTROLLED_TOPICS ที่กำหนดให้เท่านั้น (1-4 หัวข้อ)
+   - กฎแยกหมวด พ.ร.บ. 2560: งานจ้างที่ปรึกษา (หมวด 7 มาตรา 69-78) ให้ใช้ "ที่ปรึกษาและการขึ้นทะเบียนที่ปรึกษา" ห้ามปนกับ "วิธีคัดเลือกและเชิญชวนทั่วไป" หรือ "วิธีเฉพาะเจาะจง" (ซึ่งเป็นหมวด 6 มาตรา 55-56); และงานจ้างออกแบบ/ควบคุมงานก่อสร้าง (หมวด 8 มาตรา 79-92) ให้ใช้ "งานจ้างออกแบบและควบคุมงานก่อสร้าง"
 2. เลือก ID ใน amends_ids, supersedes_ids, related_ids เฉพาะจากรายการ CATALOG ที่ให้มาเท่านั้น ห้ามแต่ง ID ขึ้นเอง และห้ามใส่ ID ของตัวเอง
    - amends_ids: เอกสารฉบับนี้ "แก้ไขเพิ่มเติม" ฉบับใด (เช่น กฎกระทรวงฉบับที่ 2 แก้ไขเพิ่มเติมฉบับหลัก พ.ศ. 2561)
    - supersedes_ids: เอกสารฉบับนี้ "ยกเลิกทั้งฉบับ / แทนที่" ฉบับใด (เช่น พ.ศ. 2568 ยกเลิก พ.ศ. 2560)
@@ -398,11 +399,14 @@ class AiLegalLinker:
 
         ai_topics = [t for t in (data.get("topics") or []) if t in CONTROLLED_TOPIC_SET]
         if ai_topics:
-            # Prefer AI topics, preserving any strong rule-based topics up to 4
-            merged = list(dict.fromkeys(ai_topics + neuron.topics))
-            # Drop generic fallback if specific topics exist
+            merged = list(dict.fromkeys(ai_topics))
             if len(merged) > 1 and "แนวทางปฏิบัติและข้อหารือทั่วไป" in merged:
                 merged = [t for t in merged if t != "แนวทางปฏิบัติและข้อหารือทั่วไป"]
+            title_l = (neuron.title or "").lower()
+            if ("ที่ปรึกษา" in title_l or "consultant" in title_l) and "วงเงินการจัดซื้อจัดจ้างพัสดุ" not in title_l:
+                merged = [t for t in merged if t not in {"วิธีคัดเลือกและเชิญชวนทั่วไป", "วิธีเฉพาะเจาะจง"}]
+                if "ที่ปรึกษาและการขึ้นทะเบียนที่ปรึกษา" not in merged:
+                    merged.insert(0, "ที่ปรึกษาและการขึ้นทะเบียนที่ปรึกษา")
             neuron.topics = merged[:4]
 
         neuron.amends = [cid for cid in (data.get("amends_ids") or []) if cid in valid_ids and cid != neuron.id]
