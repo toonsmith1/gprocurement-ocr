@@ -346,6 +346,271 @@ def _shares_topic(a: Neuron, b: Neuron) -> bool:
     return bool(set(a.topics).intersection(b.topics))
 
 
+def _normalize_law_family(title: str) -> str:
+    """Strip edition/year/cancelled suffixes to match laws in the same statutory family."""
+    t = re.sub(r"[\s\u200b]+", "", (title or "").lower())
+    t = re.sub(r"\(ฉบับที่\d+\)", "", t)
+    t = re.sub(r"\(no\.\d+\)", "", t)
+    t = re.sub(r"\(ยกเลิก\)", "", t)
+    t = re.sub(r"พ\.ศ\.\d{4}", "", t)
+    t = re.sub(r"b\.e\.\d{4}(\(a\.d\.\d{4}\))?", "", t)
+    t = re.sub(r"^(กฎกระทรวง|ระเบียบกระทรวงการคลังว่าด้วย)", r"\1", t)
+    return t.strip("()[]-., ")
+
+
+def _same_law_family(a: Neuron, b: Neuron) -> bool:
+    if a.lang != b.lang or a.doc_type != b.doc_type:
+        return False
+    fa = _normalize_law_family(a.title)
+    fb = _normalize_law_family(b.title)
+    if len(fa) < 16 or len(fb) < 16:
+        return False
+    return fa == fb or (fa in fb and len(fa) >= len(fb) * 0.72) or (fb in fa and len(fb) >= len(fa) * 0.72)
+
+
+_WO_CONTEXT_RE = re.compile(r"ว\s*(\d{1,4})\b")
+_YEAR_IN_CTX_RE = re.compile(r"(25[5-7]\d)")
+_REPEAL_NEAR_WO_RE = re.compile(
+    r"(?:ให้ยกเลิก|ขอยกเลิก|ยกเลิกแนวทางปฏิบัติ|ยกเลิกหนังสือ|ยกเลิกความในหนังสือ)",
+    re.IGNORECASE,
+)
+
+
+def discover_deterministic_synapses(neurons: List[Neuron]) -> Dict[str, int]:
+    """Discover high-precision legal relationships directly from document citations & structure.
+
+    Layers:
+      1. Law-family amendments (edition >= 2 -> base edition of same law family)
+      2. Circular-to-circular `ว XXX` citation & explicit repeal resolution (with year/topic disambiguation)
+      3. Circular -> core statutory anchors (ระเบียบ 2560, specific กฎกระทรวง, พ.ร.บ. 2560)
+      4. Sibling circular shared rare-clause links (top-3 closest peers sharing rare ข้อ XX + primary topic)
+    """
+    from .models import thai_to_arabic_digits
+
+    counts = {
+        "family_amends": 0,
+        "circular_citations": 0,
+        "circular_repeals": 0,
+        "core_law_anchors": 0,
+        "sibling_clause_links": 0,
+    }
+
+    def _add_unique(lst: List[str], val: str) -> bool:
+        if val not in lst:
+            lst.append(val)
+            return True
+        return False
+
+    # 1. Law-family chronological amendment links (e.g., ระเบียบ ฉบับที่ 2/3 -> ระเบียบ พ.ศ. 2560)
+    base_candidates = [
+        n for n in neurons
+        if n.doc_type in {"กฎกระทรวง", "ระเบียบ"} and (n.edition is None or n.edition <= 1)
+    ]
+    for n in neurons:
+        if n.doc_type not in {"กฎกระทรวง", "ระเบียบ"} or not n.edition or n.edition < 2:
+            continue
+        for base in base_candidates:
+            if base.id == n.id or _is_strictly_older(n, base):
+                continue
+            if _same_law_family(n, base):
+                if _add_unique(n.amends, base.id):
+                    counts["family_amends"] += 1
+
+    # 2. Index circulars by their own ว-number (strictly from doc_no or header BEFORE 'อ้างถึง')
+    by_wo: Dict[int, List[Neuron]] = defaultdict(list)
+    own_wo_by_id: Dict[str, Set[int]] = {}
+    for n in neurons:
+        if n.lang != "th":
+            continue
+        own_nums: Set[int] = set()
+        if n.doc_no:
+            for m in _WO_CONTEXT_RE.finditer(thai_to_arabic_digits(n.doc_no)):
+                own_nums.add(int(m.group(1)))
+        if not own_nums:
+            raw_head = thai_to_arabic_digits(f"{n.title}\n{(n.body_markdown or '')[:420]}")
+            # Never read past 'อ้างถึง' when identifying the document's own number
+            ref_idx = raw_head.find("อ้างถึง")
+            if ref_idx != -1:
+                raw_head = raw_head[:ref_idx]
+            m_own = re.search(r"(?:ที่\s*กค[^/\n]{0,30}/|^\s*)ว\s*(\d{1,4})\b", raw_head)
+            if m_own:
+                own_nums.add(int(m_own.group(1)))
+        own_wo_by_id[n.id] = own_nums
+        if n.doc_type == "หนังสือเวียน":
+            for num in own_nums:
+                if n not in by_wo[num]:
+                    by_wo[num].append(n)
+
+    # Resolve ว XXX citations & explicit circular repeals
+    for src in neurons:
+        if src.lang != "th" or not src.body_markdown:
+            continue
+        norm_text = thai_to_arabic_digits(f"{src.title}\n{src.body_markdown}")
+        own_nums = own_wo_by_id.get(src.id, set())
+        seen_wo_in_src: Set[Tuple[int, Optional[int]]] = set()
+
+        for m in _WO_CONTEXT_RE.finditer(norm_text):
+            num = int(m.group(1))
+            if num in own_nums or num not in by_wo:
+                continue
+            start_ctx = max(0, m.start() - 90)
+            end_ctx = min(len(norm_text), m.end() + 75)
+            before_ctx = norm_text[start_ctx : m.start()]
+            after_ctx = norm_text[m.end() : end_ctx]
+            m_yr = _YEAR_IN_CTX_RE.search(after_ctx)
+            ctx_year = int(m_yr.group(1)) if m_yr else None
+
+            ckey = (num, ctx_year)
+            if ckey in seen_wo_in_src:
+                continue
+            seen_wo_in_src.add(ckey)
+
+            cands = [
+                t for t in by_wo[num]
+                if t.id != src.id and t.lang == src.lang and not _is_strictly_older(src, t)
+            ]
+            if not cands:
+                continue
+            if ctx_year is not None:
+                yr_cands = [t for t in cands if t.year_be == ctx_year]
+                if yr_cands:
+                    cands = yr_cands
+            elif len(cands) > 1:
+                # Disambiguate multi-year ว collisions using shared topic/section
+                narrowed = [
+                    t for t in cands
+                    if _shares_topic(src, t) or bool(set(src.cites_sections).intersection(t.cites_sections))
+                ]
+                cands = narrowed if 0 < len(narrowed) <= 2 else []
+
+            if not cands or len(cands) > 2:
+                continue
+
+            is_repeal = bool(_REPEAL_NEAR_WO_RE.search(before_ctx))
+            for tgt in cands:
+                if is_repeal and _is_strictly_older(tgt, src) and _shares_topic(src, tgt):
+                    if _add_unique(src.supersedes, tgt.id):
+                        counts["circular_repeals"] += 1
+                else:
+                    if _add_unique(src.related, tgt.id):
+                        counts["circular_citations"] += 1
+
+    # 3. Circular -> Core Statutory Anchors (ระเบียบ 2560, Specific กฎกระทรวง, พ.ร.บ. 2560)
+    thai_acts = [n for n in neurons if n.doc_type == "พ.ร.บ." and n.lang == "th" and n.status in {"active", "amended"}]
+    primary_act = sorted(thai_acts, key=_chrono_key)[0] if thai_acts else None
+
+    reg_2560 = next(
+        (
+            n for n in neurons
+            if n.doc_type == "ระเบียบ"
+            and n.lang == "th"
+            and n.year_be == 2560
+            and (n.edition is None or n.edition <= 1)
+            and "ว่าด้วยการจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ" in n.title
+        ),
+        None,
+    )
+
+    # Active base Thai Ministerial Regulations matched by distinctive title cue phrases
+    mr_anchor_cues: List[Tuple[str, Neuron]] = []
+    mr_cue_patterns = (
+        ("ส่งเสริมหรือสนับสนุน", "กฎกระทรวงกำหนดพัสดุและวิธีการจัดซื้อจัดจ้างพัสดุที่รัฐต้องการส่งเสริมหรือสนับสนุน"),
+        ("วงเงินการจัดซื้อจัดจ้างพัสดุโดยวิธีเฉพาะเจาะจง", "กฎกระทรวงกำหนดวงเงิน"),
+        ("กรณีการจัดซื้อจัดจ้างพัสดุโดยวิธีเฉพาะเจาะจง", "กฎกระทรวงกำหนดกรณีการจัดซื้อจัดจ้างพัสดุโดยวิธีเฉพาะเจาะจง"),
+        ("การขึ้นทะเบียนที่ปรึกษา", "กฎกระทรวงกำหนดหลักเกณฑ์ วิธีการ และเงื่อนไขการขึ้นทะเบียนที่ปรึกษา"),
+        ("ใช้สิทธิอุทธรณ์ไม่ได้", "กฎกระทรวงกำหนดเรื่องการจัดซื้อจัดจ้างกับหน่วยงานของรัฐที่ใช้สิทธิอุทธรณ์ไม่ได้"),
+        ("อัตราค่าจ้างผู้ให้บริการงานจ้างออกแบบ", "กฎกระทรวงกำหนดอัตราค่าจ้างผู้ให้บริการงานจ้างออกแบบหรือควบคุมงานก่อสร้าง"),
+        ("ผู้ที่มีสิทธิขอขึ้นทะเบียนผู้ประกอบการ", "กฎกระทรวงกำหนดหลักเกณฑ์เกี่ยวกับผู้ที่มีสิทธิขอขึ้นทะเบียนผู้ประกอบการ"),
+    )
+    active_base_mrs = sorted(
+        [
+            n for n in neurons
+            if n.doc_type == "กฎกระทรวง"
+            and n.lang == "th"
+            and n.status in {"active", "amended"}
+            and (n.edition is None or n.edition <= 1)
+        ],
+        key=_chrono_key,
+        reverse=True,
+    )
+    for title_sub, body_cue in mr_cue_patterns:
+        match_mr = next((m for m in active_base_mrs if title_sub in m.title), None)
+        if match_mr is not None:
+            mr_anchor_cues.append((body_cue, match_mr))
+
+    for src in neurons:
+        if src.lang != "th" or src.doc_type != "หนังสือเวียน" or src.status in {"cancelled", "superseded"}:
+            continue
+        full_txt = f"{src.title}\n{(src.body_markdown or '')[:6000]}"
+
+        # Link to ระเบียบกระทรวงการคลัง พ.ศ. 2560 when circular cites clauses of the regulation
+        if reg_2560 is not None and src.cites_clauses and (
+            "ระเบียบกระทรวงการคลัง" in full_txt or "ระเบียบฯ" in full_txt
+        ):
+            if _add_unique(src.related, reg_2560.id):
+                counts["core_law_anchors"] += 1
+
+        # Link to specific active Ministerial Regulation explicitly mentioned in text
+        for cue, mr_node in mr_anchor_cues:
+            if cue in full_txt:
+                if _add_unique(src.related, mr_node.id):
+                    counts["core_law_anchors"] += 1
+
+        # Link to พ.ร.บ. 2560 if circular substantively interprets >= 3 distinct Act sections
+        if primary_act is not None and len(src.cites_sections) >= 3:
+            if _add_unique(src.related, primary_act.id):
+                counts["core_law_anchors"] += 1
+
+    # 4. Sibling Circular Shared Rare-Clause Discovery (capped at top-3 closest peers per circular)
+    active_th_circs = [
+        n for n in neurons
+        if n.lang == "th" and n.doc_type == "หนังสือเวียน" and n.status in {"active", "amended"} and n.cites_clauses
+    ]
+    clause_df: Dict[str, int] = defaultdict(int)
+    for c in active_th_circs:
+        for cl in set(c.cites_clauses):
+            clause_df[cl] += 1
+    rare_clauses = {cl for cl, freq in clause_df.items() if 2 <= freq <= 8}
+
+    peer_scores: Dict[str, List[Tuple[int, str]]] = defaultdict(list)
+    for i in range(len(active_th_circs)):
+        a = active_th_circs[i]
+        a_rare = set(a.cites_clauses).intersection(rare_clauses)
+        if not a_rare:
+            continue
+        a_primary = a.topics[0] if a.topics else ""
+        for j in range(i + 1, len(active_th_circs)):
+            b = active_th_circs[j]
+            shared_rare = a_rare.intersection(b.cites_clauses)
+            if not shared_rare:
+                continue
+            shared_topics = set(a.topics).intersection(b.topics)
+            same_primary = bool(a_primary and b.topics and b.topics[0] == a_primary)
+            if not (same_primary or len(shared_topics) >= 2):
+                continue
+            score = len(shared_rare) * 3 + len(shared_topics) * 2 + len(set(a.cites_sections).intersection(b.cites_sections))
+            peer_scores[a.id].append((score, b.id))
+            peer_scores[b.id].append((score, a.id))
+
+    by_id_map = {n.id: n for n in neurons}
+    for nid, scored_peers in peer_scores.items():
+        scored_peers.sort(key=lambda x: (-x[0], x[1]))
+        src = by_id_map[nid]
+        for _, peer_id in scored_peers[:3]:
+            if _add_unique(src.related, peer_id):
+                counts["sibling_clause_links"] += 1
+
+    logger.info(
+        "Discovered deterministic synapses: family_amends=%d, circular_citations=%d, circular_repeals=%d, core_law_anchors=%d, sibling_clause_links=%d",
+        counts["family_amends"],
+        counts["circular_citations"],
+        counts["circular_repeals"],
+        counts["core_law_anchors"],
+        counts["sibling_clause_links"],
+    )
+    return counts
+
+
 def resolve_bidirectional_synapses(neurons: List[Neuron]) -> None:
     """Resolve 2-way links (amends<->amended_by, supersedes<->superseded_by, related<->related)
     with deterministic legal-logic guards, and propagate effective status.
@@ -382,8 +647,8 @@ def resolve_bidirectional_synapses(neurons: List[Neuron]) -> None:
             if _is_strictly_older(src, tgt):
                 _add_unique(valid_related, tid)
                 continue
-            # Must share at least one legal topic
-            if not _shares_topic(src, tgt):
+            # Must share at least one legal topic or belong to the same statutory family
+            if not (_shares_topic(src, tgt) or _same_law_family(src, tgt)):
                 _add_unique(valid_related, tid)
                 continue
             # Edition >= 2 amendments amend the base law rather than superseding the whole law
@@ -407,7 +672,7 @@ def resolve_bidirectional_synapses(neurons: List[Neuron]) -> None:
             if _is_strictly_older(src, tgt):
                 _add_unique(valid_related, tid)
                 continue
-            if not _shares_topic(src, tgt):
+            if not (_shares_topic(src, tgt) or _same_law_family(src, tgt)):
                 _add_unique(valid_related, tid)
                 continue
             _add_unique(valid_amends, tid)
@@ -731,15 +996,18 @@ def compute_cascade_stale_warnings(neurons: List[Neuron]) -> int:
                 shared_sections = bool(n_sections.intersection(law.cites_sections))
 
                 for ch in changers:
+                    is_full_supersede = ch.id in law.superseded_by
                     shared_clauses = sorted(n_clauses.intersection(ch.cites_clauses))
+                    shared_changer_topics = bool(n_topics.intersection(ch.topics))
                     trigger_reason = ""
-                    if direct_link:
-                        action = "ถูกยกเลิก/แทนที่" if ch.id in law.superseded_by else "มีการแก้ไขเพิ่มเติม"
-                        trigger_reason = f"อ้างอิงกฎหมายแม่บทที่{action}ภายหลัง"
-                    elif ch.id in law.superseded_by and shared_topics and shared_sections:
+                    if is_full_supersede and direct_link:
+                        trigger_reason = "อ้างอิงกฎหมายแม่บทที่ถูกยกเลิก/แทนที่ภายหลัง"
+                    elif is_full_supersede and shared_topics and shared_sections:
                         trigger_reason = "กฎหมายหลักในหัวข้อ/มาตราเดียวกันถูกยกเลิกแทนที่ภายหลัง"
-                    elif shared_clauses and shared_topics:
+                    elif shared_clauses and (shared_changer_topics or direct_link):
                         trigger_reason = f"มีการแก้ไขภายหลังในข้อเดียวกัน ({', '.join(shared_clauses[:4])})"
+                    elif direct_link and shared_changer_topics and law.doc_type != "ระเบียบ":
+                        trigger_reason = "อ้างอิงกฎหมายแม่บทที่มีการแก้ไขเพิ่มเติมภายหลังในหัวข้อเดียวกัน"
 
                     if trigger_reason:
                         key = (law.id, ch.id)

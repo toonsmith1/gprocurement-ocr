@@ -33,6 +33,7 @@ from src.brain.graph import (
     build_neuro_graph_json,
     compute_and_record_changelog,
     compute_cascade_stale_warnings,
+    discover_deterministic_synapses,
     load_neurons_from_project,
     resolve_bidirectional_synapses,
 )
@@ -230,6 +231,7 @@ def run(argv: Optional[List[str]] = None) -> int:
         return 2
 
     neurons, ignored_count = apply_ignore_and_redirect_overrides(neurons, config.overrides_file)
+    discover_deterministic_synapses(neurons)
     resolve_bidirectional_synapses(neurons)
     overrides_applied = apply_legal_overrides(neurons, config.overrides_file)
     cascade_flagged = compute_cascade_stale_warnings(neurons)

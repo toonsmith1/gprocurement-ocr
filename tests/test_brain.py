@@ -487,6 +487,55 @@ class TestLegalLifecycleMechanisms(unittest.TestCase):
             self.assertIn("ACT-2560-00000001", n_mr.related)
             self.assertIn("MR-2569-5fa2c834", n_act.related)
 
+    def test_discover_deterministic_synapses(self) -> None:
+        from src.brain.graph import discover_deterministic_synapses
+
+        reg_base = Neuron(
+            id="REG-2560-00000010", uuid="00000010-0000-0000-0000-000000000001",
+            note_name="ระเบียบ 2560", title="ระเบียบกระทรวงการคลังว่าด้วยการจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ พ.ศ. 2560",
+            category="ระเบียบ", doc_type="ระเบียบ", lang="th", status="active",
+            doc_no="", doc_date="2017-08-23", year_be=2560, edition=1,
+            source_url="", source_filename="", source_md_path="r0.md", pages=72,
+            content_hash="r0", body_markdown="ระเบียบกระทรวงการคลัง", topics=["แนวทางปฏิบัติและข้อหารือทั่วไป"],
+        )
+        reg_v2 = Neuron(
+            id="REG-2564-00000011", uuid="00000011-0000-0000-0000-000000000002",
+            note_name="ระเบียบ ฉ.2", title="ระเบียบกระทรวงการคลังว่าด้วยการจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ (ฉบับที่ 2) พ.ศ. 2564",
+            category="ระเบียบ", doc_type="ระเบียบ", lang="th", status="active",
+            doc_no="", doc_date="2021-03-19", year_be=2564, edition=2,
+            source_url="", source_filename="", source_md_path="r2.md", pages=2,
+            content_hash="r2", body_markdown="เพิ่มข้อ 27 วรรคหก", topics=["ระบบ_e-GP_และวิธีการทางอิเล็กทรอนิกส์"],
+        )
+        cir_a = Neuron(
+            id="CIR-2561-00000012", uuid="00000012-0000-0000-0000-000000000003",
+            note_name="ว 119", title="แนวทางปฏิบัติข้อ 168",
+            category="เวียน_กวจ", doc_type="หนังสือเวียน", lang="th", status="active",
+            doc_no="ที่ กค (กวจ) 0405.2/ว 119", doc_date="2018-03-01", year_be=2561, edition=None,
+            source_url="", source_filename="", source_md_path="c1.md", pages=2,
+            content_hash="c1", body_markdown="ตามระเบียบกระทรวงการคลังว่าด้วยการจัดซื้อจัดจ้างฯ ข้อ 168",
+            topics=["สัญญาและการบริหารสัญญา"], cites_clauses=["ข้อ 168"],
+        )
+        cir_b = Neuron(
+            id="CIR-2568-00000013", uuid="00000013-0000-0000-0000-000000000004",
+            note_name="ว 500", title="แนวทางปฏิบัติใหม่ข้อ 168",
+            category="เวียน_กวจ", doc_type="หนังสือเวียน", lang="th", status="active",
+            doc_no="ที่ กค (กวจ) 0405.2/ว 500", doc_date="2025-05-01", year_be=2568, edition=None,
+            source_url="", source_filename="", source_md_path="c2.md", pages=2,
+            content_hash="c2", body_markdown="อ้างถึงหนังสือ ที่ กค (กวจ) 0405.2/ว 119 ลงวันที่ 1 มีนาคม 2561 และระเบียบกระทรวงการคลัง ข้อ 168",
+            topics=["สัญญาและการบริหารสัญญา"], cites_clauses=["ข้อ 168"],
+        )
+
+        neurons = [reg_base, reg_v2, cir_a, cir_b]
+        counts = discover_deterministic_synapses(neurons)
+        resolve_bidirectional_synapses(neurons)
+
+        self.assertGreaterEqual(counts["family_amends"], 1)
+        self.assertGreaterEqual(counts["circular_citations"], 1)
+        self.assertIn("REG-2564-00000011", reg_base.amended_by)
+        self.assertEqual(reg_base.status, "amended")
+        self.assertIn("CIR-2561-00000012", cir_b.related)
+        self.assertIn("REG-2560-00000010", cir_a.related)
+
 
 if __name__ == "__main__":
     unittest.main()
