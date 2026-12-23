@@ -1,8 +1,9 @@
-"""Self-contained Interactive Neuro-Link Brain X-Ray Web Scanner (index.html).
+"""Self-contained Interactive 3D/2D Neuro-Link Brain X-Ray Web Scanner (index.html).
 
 Generates vault/index.html + vault/.nojekyll + vault/README.md so the Obsidian Vault
-doubles as a live GitHub Pages Brain X-Ray Scanner AND works offline via file://.
-Zero external CDN dependencies (safe for restricted corporate/government networks).
+doubles as a live GitHub Pages 3D Brain X-Ray Scanner AND works offline via file://.
+Zero external CDN / WebGL dependencies (60 FPS pure Canvas 3D projection, safe for
+restricted corporate/government networks and mobile touchscreens).
 """
 
 from __future__ import annotations
@@ -18,11 +19,11 @@ _SCANNER_HTML_TEMPLATE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>🧠 Neuro-Link Brain X-Ray Scanner — กฎหมายจัดซื้อจัดจ้างภาครัฐ</title>
+<title>🧠 3D Neuro-Link Brain X-Ray Scanner — กฎหมายจัดซื้อจัดจ้างภาครัฐ</title>
 <style>
 :root {
   --bg: #050a14;
-  --panel: rgba(13, 20, 36, 0.92);
+  --panel: rgba(13, 20, 36, 0.90);
   --panel-solid: #0d1424;
   --card: rgba(26, 38, 62, 0.78);
   --border: rgba(100, 130, 180, 0.24);
@@ -38,7 +39,7 @@ _SCANNER_HTML_TEMPLATE = r"""<!DOCTYPE html>
 }
 body.light {
   --bg: #f1f5f9;
-  --panel: rgba(255, 255, 255, 0.94);
+  --panel: rgba(255, 255, 255, 0.93);
   --panel-solid: #ffffff;
   --card: #f8fafc;
   --border: #cbd5e1;
@@ -86,7 +87,7 @@ html, body {
 /* Full-bleed stage with floating slide-in/out side panels */
 .stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .workspace { position: absolute; inset: 0; overflow: hidden; background: var(--bg); }
-canvas#brainCanvas { width: 100%; height: 100%; display: block; cursor: grab; }
+canvas#brainCanvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
 canvas#brainCanvas:active { cursor: grabbing; }
 
 /* Slide-in/out Left Sidebar */
@@ -142,14 +143,14 @@ canvas#brainCanvas:active { cursor: grabbing; }
 /* Floating Top-Center Canvas HUD */
 .canvas-hud {
   position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
-  display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; z-index: 12;
+  display: flex; gap: 5px; flex-wrap: wrap; justify-content: center; z-index: 12;
   padding: 5px 8px; border-radius: 12px; background: var(--panel);
   border: 1px solid var(--border); backdrop-filter: blur(12px);
   box-shadow: 0 8px 24px rgba(0,0,0,0.32); max-width: calc(100vw - 24px);
 }
 .hud-btn {
   background: transparent; color: var(--text); border: 1px solid var(--border);
-  padding: 4px 9px; border-radius: 7px; cursor: pointer; font-size: 12px; font-weight: 600;
+  padding: 4px 8px; border-radius: 7px; cursor: pointer; font-size: 12px; font-weight: 600;
   transition: all 0.15s ease; white-space: nowrap;
 }
 .hud-btn:hover { border-color: var(--accent); color: var(--accent); }
@@ -158,12 +159,13 @@ canvas#brainCanvas:active { cursor: grabbing; }
 /* Floating Bottom-Center Legend */
 .legend {
   position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%);
-  display: flex; gap: 11px; flex-wrap: wrap; justify-content: center;
+  display: flex; gap: 10px; flex-wrap: wrap; justify-content: center;
   padding: 6px 12px; border-radius: 999px; background: var(--panel); color: var(--text);
   border: 1px solid var(--border); font-size: 11.5px; z-index: 12; backdrop-filter: blur(12px);
   box-shadow: 0 6px 20px rgba(0,0,0,0.3); max-width: calc(100vw - 24px);
 }
 .legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.hint-tag { color: var(--muted); font-size: 11px; border-left: 1px solid var(--border); padding-left: 8px; }
 
 /* Sidebar Controls */
 .sidebar-section { padding: 10px 12px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
@@ -194,9 +196,7 @@ select.ctrl {
 
 /* Inspector Styling */
 .inspector h2 { margin: 0 0 8px 0; font-size: 15.5px; line-height: 1.4; }
-.badge {
-  display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 700;
-}
+.badge { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 700; }
 .b-active { background: rgba(34,197,94,0.18); color: var(--green); border: 1px solid rgba(34,197,94,0.4); }
 .b-amended { background: rgba(234,179,8,0.18); color: var(--amber); border: 1px solid rgba(234,179,8,0.4); }
 .b-superseded, .b-cancelled { background: rgba(239,68,68,0.18); color: var(--red); border: 1px solid rgba(239,68,68,0.4); }
@@ -265,6 +265,7 @@ table.catalog tr:hover { background: var(--card); cursor: pointer; }
   .sidebar { width: calc(100vw - 24px); max-width: 340px; }
   .inspector { width: calc(100vw - 24px); max-width: 390px; }
   .legend { font-size: 10.5px; gap: 7px; padding: 5px 10px; }
+  .hint-tag { display: none; }
 }
 </style>
 </head>
@@ -272,7 +273,7 @@ table.catalog tr:hover { background: var(--card); cursor: pointer; }
 <div class="app" id="appRoot">
   <div class="topbar">
     <div class="brand">
-      <span>🧠 Neuro-Link Brain X-Ray</span>
+      <span>🧠 3D Neuro-Link Brain X-Ray</span>
       <small id="metaTimestamp">กำลังโหลดสมอง...</small>
     </div>
     <div class="tabs">
@@ -290,15 +291,17 @@ table.catalog tr:hover { background: var(--card); cursor: pointer; }
       <canvas id="brainCanvas"></canvas>
 
       <div class="canvas-hud">
-        <button class="hud-btn" id="hudToggleLeft" title="ซ่อน/แสดงแถบค้นหาซ้าย">◀ ค้นหา</button>
-        <button class="hud-btn active" id="toggleHubs">🔵 Topic Hubs</button>
-        <button class="hud-btn active" id="togglePulses" title="เปิด/ปิดแสงสัญญาณประสาทวิ่งตามไซแนปส์">✨ สัญญาณประสาท</button>
-        <button class="hud-btn" id="toggleLocal">🎯 Local (2 Hops)</button>
+        <button class="hud-btn" id="hudToggleLeft" title="ซ่อน/แสดงแถบค้นหาซ้าย">🔍 ค้นหา</button>
+        <button class="hud-btn active" id="toggle3D" title="สลับโหมดหมุน 3D Hologram / 2D แบน">🧊 โหมด 3D</button>
+        <button class="hud-btn active" id="toggleOrbit" title="หมุนทรงกลมสมองอัตโนมัติ">🌀 หมุนอัตโนมัติ</button>
+        <button class="hud-btn active" id="toggleHubs">🔵 Hubs</button>
+        <button class="hud-btn active" id="togglePulses" title="แสงสัญญาณประสาทวิ่งตามไซแนปส์">✨ สัญญาณ</button>
+        <button class="hud-btn" id="toggleLocal">🎯 Local</button>
         <button class="hud-btn" id="zoomIn" title="ซูมเข้า">＋</button>
         <button class="hud-btn" id="zoomOut" title="ซูมออก">－</button>
         <button class="hud-btn" id="resetCam" title="จัดกลางใหม่">🔄</button>
         <button class="hud-btn" id="toggleZen" title="โหมดเต็มจอซ่อนทุกแถบ (กด F หรือ Esc)">🌌 เต็มจอ</button>
-        <button class="hud-btn" id="hudToggleRight" title="ซ่อน/แสดงแถบรายละเอียดขวา">รายละเอียด ▶</button>
+        <button class="hud-btn" id="hudToggleRight" title="ซ่อน/แสดงแถบรายละเอียดขวา">📋 รายละเอียด</button>
       </div>
 
       <div class="legend">
@@ -307,14 +310,13 @@ table.catalog tr:hover { background: var(--card); cursor: pointer; }
         <span><i class="dot" style="background:var(--amber);box-shadow:0 0 6px var(--amber)"></i> Amended</span>
         <span><i class="dot" style="background:var(--orange);box-shadow:0 0 6px var(--orange)"></i> Needs Review</span>
         <span><i class="dot" style="background:var(--red);box-shadow:0 0 6px var(--red)"></i> Cancelled/Superseded</span>
+        <span class="hint-tag" id="modeHint">🖱️ ลากเมาส์เพื่อหมุน 3D 360° · Shift+ลาก เพื่อเลื่อน · สกรอลล์เพื่อซูม</span>
       </div>
     </section>
 
-    <!-- Floating Edge Handles when panels are collapsed -->
     <button class="edge-toggle edge-left hidden" id="openLeftEdge" title="เปิดแถบค้นหาและสารบัญ">▶ 🔍</button>
     <button class="edge-toggle edge-right hidden" id="openRightEdge" title="เปิดแถบรายละเอียดนิวรอน">📋 ◀</button>
 
-    <!-- Slide-in/out Left Sidebar -->
     <aside class="sidebar" id="leftSidebar">
       <div class="panel-head">
         <span>🔍 ค้นหา &amp; กรองนิวรอน</span>
@@ -336,27 +338,14 @@ table.catalog tr:hover { background: var(--card); cursor: pointer; }
       <div class="doc-list" id="docList"></div>
     </aside>
 
-    <!-- Slide-in/out Right Inspector -->
     <aside class="inspector collapsed" id="rightInspector">
       <div class="panel-head">
         <span>📋 รายละเอียดเซลล์ประสาท</span>
         <button class="icon-btn" id="closeRightBtn" title="ซ่อนแถบขวา">ซ่อน ▶</button>
       </div>
-      <div class="inspector-body" id="inspectorBody">
-        <div style="color:var(--muted); line-height:1.65;">
-          <h3>🔬 เครื่องสแกนสมอง Neuro-Link</h3>
-          <p>คลิกจุดประสาทใดก็ได้ในกราฟ หรือเลือกจากรายการเพื่อดูรายละเอียดเชิงกฎหมายทั้งหมด:</p>
-          <ul class="clean">
-            <li>สถานะกฎหมายปัจจุบัน &amp; ป้ายเตือนผลกระทบลูกโซ่</li>
-            <li><b>Amendment Timeline</b> ประวัติการแก้ไขเพิ่มเติมเรียงตามปี</li>
-            <li>สรุป 1 บรรทัด + ประเด็นสำคัญ + ข้อควรระวังหน้างาน</li>
-            <li>กดปุ่ม <b>🌌 เต็มจอ</b> (หรือกด <code>F</code>) เพื่อซ่อนแผงทั้งหมดและชมกราฟสมองแบบเต็มตา</li>
-          </ul>
-        </div>
-      </div>
+      <div class="inspector-body" id="inspectorBody"></div>
     </aside>
 
-    <!-- Alt Tab Overlays -->
     <div id="view-chains" class="alt-view"></div>
     <div id="view-changelog" class="alt-view"></div>
     <div id="view-catalog" class="alt-view"></div>
@@ -401,7 +390,7 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
     `<span class="pill"><i class="dot" style="background:var(--red)"></i> ยกเลิก ${(sc.cancelled || 0) + (sc.superseded || 0)}</span>`,
   ].join("");
 
-  // Collapsible Panel Controls (Default: Left collapsed on narrow screens, Right collapsed on boot so the Neuro-Link Graph shines immediately!)
+  // Collapsible Panel State
   const appRoot = document.getElementById("appRoot");
   const leftSidebar = document.getElementById("leftSidebar");
   const rightInspector = document.getElementById("rightInspector");
@@ -411,7 +400,7 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
   const hudToggleRight = document.getElementById("hudToggleRight");
   const toggleZenBtn = document.getElementById("toggleZen");
 
-  let leftOpen = window.innerWidth > 1100;
+  let leftOpen = false; // Start wide & uncluttered so the 3D Neuro-Link Brain shines immediately!
   let rightOpen = false;
   let zenMode = false;
 
@@ -474,9 +463,9 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
     const o = document.createElement("option"); o.value = y; o.textContent = `ปี พ.ศ. ${y}`; yearSel.appendChild(o);
   });
 
-  // State
+  // View State
   let filterStatus = "all", filterType = "all", filterTopic = "all", filterYear = "all", searchQuery = "";
-  let showHubs = true, showPulses = true, localOnly = false, selectedId = null;
+  let is3D = true, autoOrbit = true, showHubs = true, showPulses = true, localOnly = false, selectedId = null;
 
   function docColor(d) {
     if (d._isHub) return "#3b82f6";
@@ -515,25 +504,30 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
     return true;
   }
 
-  // Build organic neural network model
-  let gNodes = [], gEdges = [], gNodeById = [], pulses = [];
+  // Build 3D Spherical Neural Network Model (Fibonacci Sphere for Hubs + 3D Orbiting Neurons)
+  let gNodes = [], gEdges = [], gNodeById = {}, pulses = [];
   function buildGraphModel() {
     gNodes = []; gEdges = []; gNodeById = {}; pulses = [];
     const hubNames = Object.keys((graphData.hubs || {}).topics || {});
+    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
 
     hubNames.forEach((topic, idx) => {
-      const angle = (idx / Math.max(1, hubNames.length)) * Math.PI * 2;
-      const r = 210;
+      const yNorm = 1 - (idx / Math.max(1, hubNames.length - 1)) * 2;
+      const rSlice = Math.sqrt(Math.max(0, 1 - yNorm * yNorm));
+      const theta = goldenAngle * idx;
+      const R = 215;
       const hn = {
         id: `HUB::${topic}`,
         _isHub: true,
         title: topic,
         doc_type: "Topic Hub",
-        x: Math.cos(angle) * r,
-        y: Math.sin(angle) * r,
-        vx: 0, vy: 0,
+        x: Math.cos(theta) * rSlice * R,
+        y: yNorm * R * 0.88,
+        z: Math.sin(theta) * rSlice * R,
+        vx: 0, vy: 0, vz: 0,
         radius: 13,
         degree: 0,
+        _p: { sx: 0, sy: 0, z: 0, s: 1 },
       };
       gNodes.push(hn);
       gNodeById[hn.id] = hn;
@@ -542,16 +536,23 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
     allDocs.forEach((d, idx) => {
       const firstTopic = (d.topics || [])[0];
       const hub = firstTopic ? gNodeById[`HUB::${firstTopic}`] : null;
-      const angle = (idx * 2.39996) % (Math.PI * 2);
-      const spread = 90 + (idx % 8) * 28;
+      const phi = goldenAngle * (idx + 7);
+      const cosT = 1 - ((idx % 13) / 12) * 2;
+      const sinT = Math.sqrt(Math.max(0, 1 - cosT * cosT));
+      const spread = d.doc_type === "พ.ร.บ." ? 18 : (85 + (idx % 6) * 24);
+      const bx = d.doc_type === "พ.ร.บ." ? 0 : (hub ? hub.x : 0);
+      const by = d.doc_type === "พ.ร.บ." ? 0 : (hub ? hub.y : 0);
+      const bz = d.doc_type === "พ.ร.บ." ? 0 : (hub ? hub.z : 0);
       const node = {
         ...d,
         _isHub: false,
-        x: (hub ? hub.x : 0) + Math.cos(angle) * spread,
-        y: (hub ? hub.y : 0) + Math.sin(angle) * spread,
-        vx: 0, vy: 0,
+        x: bx + Math.cos(phi) * sinT * spread,
+        y: by + cosT * spread,
+        z: bz + Math.sin(phi) * sinT * spread,
+        vx: 0, vy: 0, vz: 0,
         radius: d.doc_type === "พ.ร.บ." ? 15 : (d.doc_type === "ระเบียบ" || d.doc_type === "กฎกระทรวง" ? 9.5 : 6.5),
         degree: 0,
+        _p: { sx: 0, sy: 0, z: 0, s: 1 },
       };
       gNodes.push(node);
       gNodeById[node.id] = node;
@@ -572,7 +573,7 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
         pulses.push({
           edge,
           t: Math.random(),
-          speed: kind === "supersedes" ? 0.0065 : (kind === "amends" ? 0.0052 : 0.0036),
+          speed: kind === "supersedes" ? 0.0068 : (kind === "amends" ? 0.0054 : 0.0038),
         });
       }
     }
@@ -584,10 +585,9 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
       (d.topics || []).forEach(t => addEdge(d.id, `HUB::${t}`, "topic"));
     });
 
-    // Scale hub radius subtly by degree centrality
     gNodes.forEach(n => {
-      if (n._isHub) n.radius = Math.min(20, 10 + Math.sqrt(n.degree) * 2.1);
-      else if (n.degree > 4) n.radius = Math.min(16, n.radius + Math.sqrt(n.degree - 4) * 0.9);
+      if (n._isHub) n.radius = Math.min(19, 10 + Math.sqrt(n.degree) * 2.0);
+      else if (n.degree > 4) n.radius = Math.min(16, n.radius + Math.sqrt(n.degree - 4) * 0.85);
     });
   }
   buildGraphModel();
@@ -607,12 +607,16 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
     return visited;
   }
 
-  // Canvas & Smooth Camera
+  // Canvas & 3D Camera
   const canvas = document.getElementById("brainCanvas");
   const ctx = canvas.getContext("2d");
-  let cam = { x: 0, y: 0, zoom: 0.84 };
-  let targetCam = { x: 0, y: 0, zoom: 0.84 };
-  let draggingNode = null, panning = false, lastMouse = { x: 0, y: 0 }, hoveredId = null;
+  const FOV = 780;
+
+  let cam = { x: 0, y: 0, zoom: 0.96, rotY: 0.35, rotX: 0.18 };
+  let targetCam = { x: 0, y: 0, zoom: 0.96, rotY: 0.35, rotX: 0.18 };
+  let velRotY = 0, velRotX = 0;
+  let draggingNode = null, orbiting = false, panning = false;
+  let lastMouse = { x: 0, y: 0 }, hoveredId = null;
   let simEnergy = 1.0, clock = 0;
 
   function resizeCanvas() {
@@ -625,11 +629,28 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
   window.addEventListener("resize", resizeCanvas);
   resizeCanvas();
 
-  function screenToWorld(sx, sy) {
-    const rect = canvas.getBoundingClientRect();
+  function projectNode(n, w, h) {
+    if (!is3D) {
+      return {
+        sx: w / 2 + (n.x - cam.x) * cam.zoom,
+        sy: h / 2 + (n.y - cam.y) * cam.zoom,
+        z: 0,
+        s: cam.zoom,
+      };
+    }
+    const cy = Math.cos(cam.rotY), sy = Math.sin(cam.rotY);
+    const cx = Math.cos(cam.rotX), sx = Math.sin(cam.rotX);
+    const x1 = n.x * cy - n.z * sy;
+    const z1 = n.x * sy + n.z * cy;
+    const y2 = n.y * cx - z1 * sx;
+    const z2 = n.y * sx + z1 * cx;
+    const persp = FOV / Math.max(140, FOV + z2);
+    const s = persp * cam.zoom;
     return {
-      x: (sx - rect.width / 2) / cam.zoom + cam.x,
-      y: (sy - rect.height / 2) / cam.zoom + cam.y,
+      sx: w / 2 + (x1 - cam.x) * s,
+      sy: h / 2 + (y2 - cam.y) * s,
+      z: z2,
+      s,
     };
   }
 
@@ -640,134 +661,179 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
       const a = activeNodes[i];
       for (let j = i + 1; j < activeNodes.length; j++) {
         const b = activeNodes[j];
-        let dx = b.x - a.x, dy = b.y - a.y;
-        let dist2 = dx * dx + dy * dy + 0.1;
-        if (dist2 > 220000) continue;
-        let dist = Math.sqrt(dist2);
-        let force = (a._isHub || b._isHub ? 3400 : 1450) / dist2;
-        let fx = (dx / dist) * force, fy = (dy / dist) * force;
-        a.vx -= fx; a.vy -= fy;
-        b.vx += fx; b.vy += fy;
+        const dx = b.x - a.x, dy = b.y - a.y, dz = is3D ? (b.z - a.z) : 0;
+        const dist2 = dx * dx + dy * dy + dz * dz + 0.1;
+        if (dist2 > 260000) continue;
+        const dist = Math.sqrt(dist2);
+        const force = (a._isHub || b._isHub ? 3600 : 1550) / dist2;
+        const fx = (dx / dist) * force, fy = (dy / dist) * force, fz = (dz / dist) * force;
+        a.vx -= fx; a.vy -= fy; a.vz -= fz;
+        b.vx += fx; b.vy += fy; b.vz += fz;
       }
-      a.vx -= a.x * 0.0015;
-      a.vy -= a.y * 0.0015;
+      a.vx -= a.x * 0.0018;
+      a.vy -= a.y * 0.0018;
+      if (is3D) a.vz -= a.z * 0.0018;
+      else a.vz = 0;
     }
     gEdges.forEach(e => {
       if (!showHubs && e.kind === "topic") return;
       const a = gNodeById[e.source], b = gNodeById[e.target];
-      const dx = b.x - a.x, dy = b.y - a.y;
-      const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-      const targetLen = e.kind === "topic" ? 130 : (e.kind === "related" ? 105 : 80);
-      const k = e.kind === "topic" ? 0.011 : 0.03;
+      const dx = b.x - a.x, dy = b.y - a.y, dz = is3D ? (b.z - a.z) : 0;
+      const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+      const targetLen = e.kind === "topic" ? 135 : (e.kind === "related" ? 115 : 85);
+      const k = e.kind === "topic" ? 0.012 : 0.028;
       const f = (dist - targetLen) * k;
-      const fx = (dx / dist) * f, fy = (dy / dist) * f;
-      a.vx += fx; a.vy += fy;
-      b.vx -= fx; b.vy -= fy;
+      const fx = (dx / dist) * f, fy = (dy / dist) * f, fz = (dz / dist) * f;
+      a.vx += fx; a.vy += fy; a.vz += fz;
+      b.vx -= fx; b.vy -= fy; b.vz -= fz;
     });
     activeNodes.forEach(n => {
-      if (n === draggingNode) { n.vx = 0; n.vy = 0; return; }
-      n.vx *= 0.84; n.vy *= 0.84;
+      if (n === draggingNode) { n.vx = 0; n.vy = 0; n.vz = 0; return; }
+      n.vx *= 0.84; n.vy *= 0.84; n.vz *= 0.84;
       n.x += Math.max(-18, Math.min(18, n.vx)) * simEnergy;
       n.y += Math.max(-18, Math.min(18, n.vy)) * simEnergy;
+      if (is3D) n.z += Math.max(-18, Math.min(18, n.vz)) * simEnergy;
+      else n.z *= 0.85;
     });
     simEnergy *= 0.992;
   }
 
-  function quadControlPoint(a, b, sign) {
-    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-    const dx = b.x - a.x, dy = b.y - a.y;
+  function screenQuadCP(pa, pb, sign) {
+    const mx = (pa.sx + pb.sx) / 2, my = (pa.sy + pb.sy) / 2;
+    const dx = pb.sx - pa.sx, dy = pb.sy - pa.sy;
     const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-    const bend = Math.min(34, dist * 0.14) * sign;
+    const bend = Math.min(30, dist * 0.13) * sign;
     return { cx: mx - (dy / dist) * bend, cy: my + (dx / dist) * bend };
   }
 
-  function quadPointAt(a, cp, b, t) {
+  function quadAt(pa, cp, pb, t) {
     const u = 1 - t;
     return {
-      x: u * u * a.x + 2 * u * t * cp.cx + t * t * b.x,
-      y: u * u * a.y + 2 * u * t * cp.cy + t * t * b.y,
+      x: u * u * pa.sx + 2 * u * t * cp.cx + t * t * pb.sx,
+      y: u * u * pa.sy + 2 * u * t * cp.cy + t * t * pb.sy,
     };
   }
 
   function draw() {
     clock += 0.025;
     stepPhysics();
-    // Smooth camera lerp
+
+    // Gentle auto-orbit & inertia in 3D mode
+    if (is3D && !orbiting && !draggingNode) {
+      if (autoOrbit) targetCam.rotY += 0.0028;
+      if (Math.abs(velRotY) > 0.0001 || Math.abs(velRotX) > 0.0001) {
+        targetCam.rotY += velRotY;
+        targetCam.rotX = Math.max(-1.42, Math.min(1.42, targetCam.rotX + velRotX));
+        velRotY *= 0.93;
+        velRotX *= 0.93;
+      }
+    }
+
     cam.x += (targetCam.x - cam.x) * 0.14;
     cam.y += (targetCam.y - cam.y) * 0.14;
     cam.zoom += (targetCam.zoom - cam.zoom) * 0.14;
+    cam.rotY += (targetCam.rotY - cam.rotY) * 0.14;
+    cam.rotX += (targetCam.rotX - cam.rotX) * 0.14;
 
     const rect = canvas.getBoundingClientRect();
     const w = rect.width, h = rect.height;
     const isLight = document.body.classList.contains("light");
 
-    // Rich cosmic neural backdrop
+    // Cosmic neural gradient backdrop
+    const bgGrad = ctx.createRadialGradient(w / 2, h / 2, 30, w / 2, h / 2, Math.max(w, h) * 0.78);
     if (isLight) {
-      const bgGrad = ctx.createRadialGradient(w / 2, h / 2, 40, w / 2, h / 2, Math.max(w, h) * 0.75);
       bgGrad.addColorStop(0, "#ffffff");
       bgGrad.addColorStop(1, "#e2e8f0");
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, w, h);
     } else {
-      const bgGrad = ctx.createRadialGradient(w / 2, h / 2, 30, w / 2, h / 2, Math.max(w, h) * 0.78);
-      bgGrad.addColorStop(0, "#0c1830");
-      bgGrad.addColorStop(0.55, "#070e1d");
-      bgGrad.addColorStop(1, "#030711");
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, w, h);
+      bgGrad.addColorStop(0, "#0d1b36");
+      bgGrad.addColorStop(0.55, "#060d1c");
+      bgGrad.addColorStop(1, "#02050d");
     }
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle 3D equatorial hologram ring in dark 3D mode
+    if (is3D) {
+      ctx.save();
+      ctx.beginPath();
+      const ringR = 260 * cam.zoom;
+      const tilt = Math.abs(Math.sin(cam.rotX)) * 0.85 + 0.15;
+      ctx.ellipse(w / 2 - cam.x * cam.zoom, h / 2 - cam.y * cam.zoom, ringR, ringR * tilt, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = isLight ? "rgba(37,99,235,0.08)" : "rgba(56,189,248,0.08)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([5, 7]);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Project every node to 2D screen space with 3D perspective depth
+    const visibleNodes = [];
+    gNodes.forEach(n => {
+      n._p = projectNode(n, w, h);
+      if (showHubs || !n._isHub) visibleNodes.push(n);
+    });
 
     const matchedIds = new Set(allDocs.filter(matchesFilter).map(d => d.id));
     const localSet = (localOnly && selectedId) ? getNeighborhood(selectedId, 2) : null;
 
-    ctx.save();
-    ctx.translate(w / 2, h / 2);
-    ctx.scale(cam.zoom, cam.zoom);
-    ctx.translate(-cam.x, -cam.y);
+    // Sort edges back-to-front by average Z
+    const visibleEdges = gEdges.filter(e => showHubs || e.kind !== "topic");
+    if (is3D) {
+      visibleEdges.sort((e1, e2) => {
+        const z1 = (gNodeById[e1.source]._p.z + gNodeById[e1.target]._p.z) * 0.5;
+        const z2 = (gNodeById[e2.source]._p.z + gNodeById[e2.target]._p.z) * 0.5;
+        return z2 - z1;
+      });
+    }
 
-    // Draw organic curved synapses
-    gEdges.forEach(e => {
-      if (!showHubs && e.kind === "topic") return;
+    // Draw organic curved synapses with depth fog
+    visibleEdges.forEach(e => {
       const a = gNodeById[e.source], b = gNodeById[e.target];
+      const pa = a._p, pb = b._p;
       const inLocal = !localSet || (localSet.has(a.id) && localSet.has(b.id));
       const touchesSel = selectedId && (a.id === selectedId || b.id === selectedId);
       const touchesHov = hoveredId && (a.id === hoveredId || b.id === hoveredId);
-      let alpha = inLocal ? (e.kind === "topic" ? 0.16 : 0.56) : 0.025;
-      if (touchesSel || touchesHov) alpha = 0.94;
+      const avgZ = (pa.z + pb.z) * 0.5;
+      const depthFade = is3D ? Math.max(0.28, Math.min(1.0, 1 - (avgZ + 120) / 760)) : 1.0;
 
-      const cp = quadControlPoint(a, b, e.curveSign);
+      let alpha = (inLocal ? (e.kind === "topic" ? 0.16 : 0.56) : 0.025) * depthFade;
+      if (touchesSel || touchesHov) alpha = Math.max(alpha, 0.92);
+
+      const cp = screenQuadCP(pa, pb, e.curveSign);
       ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.quadraticCurveTo(cp.cx, cp.cy, b.x, b.y);
+      ctx.moveTo(pa.sx, pa.sy);
+      ctx.quadraticCurveTo(cp.cx, cp.cy, pb.sx, pb.sy);
 
+      const lwScale = Math.max(0.6, (pa.s + pb.s) * 0.5);
       if (e.kind === "supersedes") {
         ctx.strokeStyle = `rgba(239,68,68,${alpha})`;
-        ctx.lineWidth = (touchesSel || touchesHov) ? 2.6 : 1.7;
+        ctx.lineWidth = ((touchesSel || touchesHov) ? 2.5 : 1.6) * lwScale;
         ctx.setLineDash([]);
       } else if (e.kind === "amends") {
         ctx.strokeStyle = `rgba(234,179,8,${alpha})`;
-        ctx.lineWidth = (touchesSel || touchesHov) ? 2.4 : 1.6;
+        ctx.lineWidth = ((touchesSel || touchesHov) ? 2.3 : 1.5) * lwScale;
         ctx.setLineDash([]);
       } else if (e.kind === "related") {
         ctx.strokeStyle = `rgba(56,189,248,${alpha})`;
-        ctx.lineWidth = (touchesSel || touchesHov) ? 1.9 : 1.1;
+        ctx.lineWidth = ((touchesSel || touchesHov) ? 1.8 : 1.05) * lwScale;
         ctx.setLineDash([4, 4]);
       } else {
         ctx.strokeStyle = isLight ? `rgba(71,85,105,${alpha})` : `rgba(96,165,250,${alpha})`;
-        ctx.lineWidth = (touchesSel || touchesHov) ? 1.5 : 0.85;
+        ctx.lineWidth = ((touchesSel || touchesHov) ? 1.4 : 0.8) * lwScale;
         ctx.setLineDash([]);
       }
       ctx.stroke();
 
-      // Arrowhead along tangent at target
       if ((e.kind === "amends" || e.kind === "supersedes") && alpha > 0.12) {
-        const ang = Math.atan2(b.y - cp.cy, b.x - cp.cx);
-        const ax = b.x - Math.cos(ang) * (b.radius + 4);
-        const ay = b.y - Math.sin(ang) * (b.radius + 4);
+        const ang = Math.atan2(pb.sy - cp.cy, pb.sx - cp.cx);
+        const rTgt = b.radius * pb.s + 4;
+        const ax = pb.sx - Math.cos(ang) * rTgt;
+        const ay = pb.sy - Math.sin(ang) * rTgt;
+        const sz = 7.2 * Math.max(0.65, pb.s);
         ctx.beginPath();
         ctx.moveTo(ax, ay);
-        ctx.lineTo(ax - 7.5 * Math.cos(ang - 0.38), ay - 7.5 * Math.sin(ang - 0.38));
-        ctx.lineTo(ax - 7.5 * Math.cos(ang + 0.38), ay - 7.5 * Math.sin(ang + 0.38));
+        ctx.lineTo(ax - sz * Math.cos(ang - 0.38), ay - sz * Math.sin(ang - 0.38));
+        ctx.lineTo(ax - sz * Math.cos(ang + 0.38), ay - sz * Math.sin(ang + 0.38));
         ctx.closePath();
         ctx.fillStyle = e.kind === "supersedes" ? `rgba(239,68,68,${alpha})` : `rgba(234,179,8,${alpha})`;
         ctx.fill();
@@ -775,143 +841,183 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
     });
     ctx.setLineDash([]);
 
-    // Draw live glowing neural impulse pulses along legal synapses
+    // Draw live glowing neural impulse pulses in 3D perspective
     if (showPulses) {
       pulses.forEach(p => {
         p.t = (p.t + p.speed) % 1;
         const e = p.edge;
         const a = gNodeById[e.source], b = gNodeById[e.target];
         if (localSet && !(localSet.has(a.id) && localSet.has(b.id))) return;
-        const cp = quadControlPoint(a, b, e.curveSign);
-        const pt = quadPointAt(a, cp, b, p.t);
+        const pa = a._p, pb = b._p;
+        const cp = screenQuadCP(pa, pb, e.curveSign);
+        const pt = quadAt(pa, cp, pb, p.t);
+        const sLerp = pa.s * (1 - p.t) + pb.s * p.t;
         const col = e.kind === "supersedes" ? "#f87171" : (e.kind === "amends" ? "#facc15" : "#38bdf8");
         ctx.save();
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, 2.3, 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, Math.max(1.5, 2.5 * sLerp), 0, Math.PI * 2);
         ctx.fillStyle = col;
         ctx.shadowColor = col;
-        ctx.shadowBlur = 10;
+        ctx.shadowBlur = 10 * sLerp;
         ctx.fill();
         ctx.restore();
       });
     }
 
-    // Draw glowing neurons
-    gNodes.forEach(n => {
-      if (!showHubs && n._isHub) return;
+    // Painter's algorithm: sort nodes farthest -> nearest
+    if (is3D) visibleNodes.sort((a, b) => b._p.z - a._p.z);
+
+    visibleNodes.forEach(n => {
+      const p = n._p;
       const isMatch = n._isHub || matchedIds.has(n.id);
       const inLocal = !localSet || localSet.has(n.id);
-      const alpha = (isMatch && inLocal) ? 1.0 : 0.12;
       const isSel = n.id === selectedId;
       const isHov = n.id === hoveredId;
+      const depthAlpha = is3D ? Math.max(0.32, Math.min(1.0, 1 - (p.z + 100) / 700)) : 1.0;
+      const alpha = (isMatch && inLocal) ? (isSel || isHov ? 1.0 : depthAlpha) : 0.10;
       const col = docColor(n);
+      const r = Math.max(2.5, (n.radius + (isSel ? 3 : isHov ? 1.8 : 0)) * p.s);
 
       ctx.save();
       ctx.globalAlpha = alpha;
 
       // Soft outer neural aura
-      const auraR = n.radius * (isSel ? 2.8 : (n._isHub ? 2.2 : 1.9));
-      const aura = ctx.createRadialGradient(n.x, n.y, n.radius * 0.3, n.x, n.y, auraR);
+      const auraR = r * (isSel ? 2.8 : (n._isHub ? 2.2 : 1.85));
+      const aura = ctx.createRadialGradient(p.sx, p.sy, r * 0.25, p.sx, p.sy, auraR);
       aura.addColorStop(0, col + (isLight ? "55" : "88"));
       aura.addColorStop(1, col + "00");
       ctx.beginPath();
-      ctx.arc(n.x, n.y, auraR, 0, Math.PI * 2);
+      ctx.arc(p.sx, p.sy, auraR, 0, Math.PI * 2);
       ctx.fillStyle = aura;
       ctx.fill();
 
       // Animated pulse ring for cascade needs_review
       if (!n._isHub && (n.stale_warnings || []).length > 0) {
-        const pulseR = n.radius + 4 + Math.sin(clock * 2.2) * 3;
+        const pulseR = r + (4 + Math.sin(clock * 2.2) * 3) * p.s;
         ctx.beginPath();
-        ctx.arc(n.x, n.y, pulseR, 0, Math.PI * 2);
-        ctx.strokeStyle = "rgba(249,115,22,0.85)";
-        ctx.lineWidth = 1.8;
+        ctx.arc(p.sx, p.sy, pulseR, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(249,115,22,0.88)";
+        ctx.lineWidth = Math.max(1.2, 1.8 * p.s);
         ctx.stroke();
       }
 
-      // Core neuron orb
+      // Glowing core neuron sphere
       ctx.beginPath();
-      ctx.arc(n.x, n.y, n.radius + (isSel ? 3 : isHov ? 1.8 : 0), 0, Math.PI * 2);
+      ctx.arc(p.sx, p.sy, r, 0, Math.PI * 2);
       ctx.fillStyle = col;
       ctx.shadowColor = col;
-      ctx.shadowBlur = isSel ? 22 : (n._isHub ? 14 : 8);
+      ctx.shadowBlur = (isSel ? 22 : (n._isHub ? 14 : 8)) * p.s;
       ctx.fill();
 
-      // Inner bright nucleus highlight
+      // 3D specular highlight on sphere
       ctx.shadowBlur = 0;
       ctx.beginPath();
-      ctx.arc(n.x - n.radius * 0.25, n.y - n.radius * 0.25, n.radius * 0.35, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(255,255,255,0.42)";
+      ctx.arc(p.sx - r * 0.28, p.sy - r * 0.28, r * 0.34, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(255,255,255,0.45)";
       ctx.fill();
 
       if (isSel || isHov) {
         ctx.beginPath();
-        ctx.arc(n.x, n.y, n.radius + (isSel ? 5 : 3.5), 0, Math.PI * 2);
+        ctx.arc(p.sx, p.sy, r + 3.2, 0, Math.PI * 2);
         ctx.strokeStyle = isLight ? "#0f172a" : "#ffffff";
         ctx.lineWidth = isSel ? 2.2 : 1.3;
         ctx.stroke();
       }
 
-      // Crisp pill label when zoomed or focused
-      if (n._isHub || isSel || isHov || cam.zoom > 1.18 || (localSet && inLocal)) {
+      // Labels: show for front-hemisphere hubs, selected, hovered, zoomed-in, or local neighborhood
+      const showLabel =
+        isSel || isHov ||
+        (localSet && inLocal) ||
+        (n._isHub && (!is3D || p.z < 120)) ||
+        (p.s > 1.25 && (!is3D || p.z < 40));
+
+      if (showLabel) {
         const label = n._isHub ? n.title : (n.title.length > 34 ? n.title.slice(0, 32) + "…" : n.title);
-        ctx.font = n._isHub ? "700 11.5px Sarabun, sans-serif" : "600 10.5px Sarabun, sans-serif";
+        const fSize = Math.max(10, Math.min(13.5, (n._isHub ? 11.5 : 10.5) * Math.max(0.85, p.s)));
+        ctx.font = `${n._isHub ? 700 : 600} ${fSize.toFixed(1)}px Sarabun, sans-serif`;
         const tw = ctx.measureText(label).width;
-        const lx = n.x - tw / 2 - 5;
-        const ly = n.y + n.radius + 5;
+        const lx = p.sx - tw / 2 - 5;
+        const ly = p.sy + r + 4;
         if (isSel || isHov) {
-          ctx.fillStyle = isLight ? "rgba(255,255,255,0.9)" : "rgba(5,10,20,0.86)";
+          ctx.fillStyle = isLight ? "rgba(255,255,255,0.92)" : "rgba(5,10,20,0.88)";
           ctx.beginPath();
-          ctx.roundRect ? ctx.roundRect(lx, ly, tw + 10, 17, 5) : ctx.rect(lx, ly, tw + 10, 17);
+          ctx.roundRect ? ctx.roundRect(lx, ly, tw + 10, fSize + 6, 5) : ctx.rect(lx, ly, tw + 10, fSize + 6);
           ctx.fill();
         }
         ctx.fillStyle = isLight ? "#0f172a" : "#e2e8f0";
         ctx.textAlign = "center";
-        ctx.fillText(label, n.x, ly + 12.5);
+        ctx.fillText(label, p.sx, ly + fSize + 1);
       }
       ctx.restore();
     });
 
-    ctx.restore();
     requestAnimationFrame(draw);
   }
   requestAnimationFrame(draw);
 
-  // Mouse & Touch interactions
+  // Hit testing in projected screen space (front-most node first!)
   function hitTest(sx, sy) {
-    const pt = screenToWorld(sx, sy);
-    for (let i = gNodes.length - 1; i >= 0; i--) {
-      const n = gNodes[i];
-      if (!showHubs && n._isHub) continue;
-      const dx = pt.x - n.x, dy = pt.y - n.y;
-      if (dx * dx + dy * dy <= (n.radius + 7) * (n.radius + 7)) return n;
+    const candidates = gNodes
+      .filter(n => showHubs || !n._isHub)
+      .sort((a, b) => a._p.z - b._p.z); // nearest first
+    for (const n of candidates) {
+      const p = n._p;
+      const r = Math.max(7, n.radius * p.s + 6);
+      const dx = sx - p.sx, dy = sy - p.sy;
+      if (dx * dx + dy * dy <= r * r) return n;
     }
     return null;
   }
 
   let dragMoved = false;
+  canvas.addEventListener("contextmenu", e => e.preventDefault());
   canvas.addEventListener("mousedown", e => {
     const rect = canvas.getBoundingClientRect();
     const hit = hitTest(e.clientX - rect.left, e.clientY - rect.top);
     lastMouse = { x: e.clientX, y: e.clientY };
     dragMoved = false;
-    if (hit) {
+    if (hit && e.button === 0 && !e.shiftKey) {
       draggingNode = hit;
+    } else if (is3D && e.button === 0 && !e.shiftKey) {
+      orbiting = true;
+      velRotY = 0; velRotX = 0;
     } else {
       panning = true;
     }
   });
   window.addEventListener("mousemove", e => {
     const rect = canvas.getBoundingClientRect();
+    const dx = e.clientX - lastMouse.x, dy = e.clientY - lastMouse.y;
     if (draggingNode) {
-      if (Math.hypot(e.clientX - lastMouse.x, e.clientY - lastMouse.y) > 3) dragMoved = true;
-      const pt = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
-      draggingNode.x = pt.x; draggingNode.y = pt.y;
-      simEnergy = Math.max(simEnergy, 0.22);
+      if (Math.hypot(dx, dy) > 3) dragMoved = true;
+      const s = Math.max(0.25, draggingNode._p.s);
+      if (!is3D) {
+        draggingNode.x += dx / s;
+        draggingNode.y += dy / s;
+      } else {
+        // Inverse-rotate screen drag back into 3D world space
+        const wx = dx / s, wy = dy / s;
+        const cy = Math.cos(-cam.rotY), sy = Math.sin(-cam.rotY);
+        const cx = Math.cos(-cam.rotX), sx = Math.sin(-cam.rotX);
+        const y1 = wy * cx;
+        const z1 = wy * sx;
+        draggingNode.x += wx * cy - z1 * sy;
+        draggingNode.y += y1;
+        draggingNode.z += wx * sy + z1 * cy;
+      }
+      lastMouse = { x: e.clientX, y: e.clientY };
+      simEnergy = Math.max(simEnergy, 0.18);
+    } else if (orbiting) {
+      const dRotY = dx * 0.0072;
+      const dRotX = -dy * 0.0068;
+      targetCam.rotY += dRotY;
+      targetCam.rotX = Math.max(-1.42, Math.min(1.42, targetCam.rotX + dRotX));
+      velRotY = dRotY * 0.65;
+      velRotX = dRotX * 0.65;
+      lastMouse = { x: e.clientX, y: e.clientY };
     } else if (panning) {
-      const dx = (e.clientX - lastMouse.x) / cam.zoom;
-      const dy = (e.clientY - lastMouse.y) / cam.zoom;
-      cam.x -= dx; cam.y -= dy;
+      cam.x -= dx / cam.zoom;
+      cam.y -= dy / cam.zoom;
       targetCam.x = cam.x; targetCam.y = cam.y;
       lastMouse = { x: e.clientX, y: e.clientY };
     } else if (e.target === canvas) {
@@ -924,18 +1030,90 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
     if (draggingNode && !dragMoved) {
       selectNode(draggingNode.id, false, true);
     }
-    draggingNode = null;
-    panning = false;
+    draggingNode = null; orbiting = false; panning = false;
   });
   canvas.addEventListener("wheel", e => {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.14 : 0.88;
-    targetCam.zoom = Math.max(0.22, Math.min(3.4, targetCam.zoom * factor));
+    targetCam.zoom = Math.max(0.28, Math.min(3.5, targetCam.zoom * factor));
   }, { passive: false });
 
-  document.getElementById("zoomIn").onclick = () => { targetCam.zoom = Math.min(3.4, targetCam.zoom * 1.25); };
-  document.getElementById("zoomOut").onclick = () => { targetCam.zoom = Math.max(0.22, targetCam.zoom * 0.8); };
-  document.getElementById("resetCam").onclick = () => { targetCam = { x: 0, y: 0, zoom: 0.84 }; simEnergy = 0.35; };
+  // Touch support for spinning 3D Brain on mobile / tablet!
+  let lastTouchDist = null, touchStartPos = null;
+  canvas.addEventListener("touchstart", e => {
+    if (e.touches.length === 1) {
+      const t = e.touches[0];
+      lastMouse = { x: t.clientX, y: t.clientY };
+      touchStartPos = { x: t.clientX, y: t.clientY };
+      orbiting = is3D;
+      panning = !is3D;
+      velRotY = 0; velRotX = 0;
+    } else if (e.touches.length === 2) {
+      orbiting = false; panning = false;
+      lastTouchDist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+    }
+  }, { passive: true });
+  canvas.addEventListener("touchmove", e => {
+    if (e.touches.length === 1) {
+      const t = e.touches[0];
+      const dx = t.clientX - lastMouse.x, dy = t.clientY - lastMouse.y;
+      if (is3D) {
+        targetCam.rotY += dx * 0.0085;
+        targetCam.rotX = Math.max(-1.42, Math.min(1.42, targetCam.rotX - dy * 0.0075));
+      } else {
+        targetCam.x -= dx / cam.zoom; targetCam.y -= dy / cam.zoom;
+      }
+      lastMouse = { x: t.clientX, y: t.clientY };
+    } else if (e.touches.length === 2 && lastTouchDist) {
+      const d = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      targetCam.zoom = Math.max(0.28, Math.min(3.5, targetCam.zoom * (d / lastTouchDist)));
+      lastTouchDist = d;
+    }
+  }, { passive: true });
+  canvas.addEventListener("touchend", e => {
+    if (touchStartPos && e.changedTouches.length === 1) {
+      const t = e.changedTouches[0];
+      if (Math.hypot(t.clientX - touchStartPos.x, t.clientY - touchStartPos.y) < 8) {
+        const rect = canvas.getBoundingClientRect();
+        const hit = hitTest(t.clientX - rect.left, t.clientY - rect.top);
+        if (hit) selectNode(hit.id, true, true);
+      }
+    }
+    orbiting = false; panning = false; lastTouchDist = null; touchStartPos = null;
+  });
+
+  // HUD Controls
+  const toggle3DBtn = document.getElementById("toggle3D");
+  const toggleOrbitBtn = document.getElementById("toggleOrbit");
+  const modeHint = document.getElementById("modeHint");
+
+  toggle3DBtn.onclick = () => {
+    is3D = !is3D;
+    toggle3DBtn.classList.toggle("active", is3D);
+    toggle3DBtn.textContent = is3D ? "🧊 โหมด 3D" : "🗺️ โหมด 2D";
+    toggleOrbitBtn.style.display = is3D ? "" : "none";
+    modeHint.textContent = is3D
+      ? "🖱️ ลากเมาส์เพื่อหมุน 3D 360° · Shift+ลาก เพื่อเลื่อน · สกรอลล์เพื่อซูม"
+      : "🖱️ ลากเมาส์เพื่อเลื่อนแผนที่ 2D · สกรอลล์เพื่อซูม";
+    targetCam.x = 0; targetCam.y = 0;
+    simEnergy = 0.6;
+  };
+  toggleOrbitBtn.onclick = () => {
+    autoOrbit = !autoOrbit;
+    toggleOrbitBtn.classList.toggle("active", autoOrbit);
+  };
+  document.getElementById("zoomIn").onclick = () => { targetCam.zoom = Math.min(3.5, targetCam.zoom * 1.25); };
+  document.getElementById("zoomOut").onclick = () => { targetCam.zoom = Math.max(0.28, targetCam.zoom * 0.8); };
+  document.getElementById("resetCam").onclick = () => {
+    targetCam = { x: 0, y: 0, zoom: 0.96, rotY: 0.35, rotX: 0.18 };
+    simEnergy = 0.35;
+  };
 
   function escapeHtml(s) {
     return String(s || "").replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
@@ -958,11 +1136,31 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
     });
   }
 
+  function shortestAngleTarget(current, desired) {
+    const diff = ((desired - current + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+    return current + diff;
+  }
+
   function focusCameraOn(id) {
     const n = gNodeById[id];
     if (!n) return;
-    targetCam.x = n.x; targetCam.y = n.y;
-    if (targetCam.zoom < 1.15) targetCam.zoom = 1.28;
+    if (!is3D) {
+      targetCam.x = n.x; targetCam.y = n.y;
+      if (targetCam.zoom < 1.15) targetCam.zoom = 1.3;
+    } else {
+      // Smoothly rotate 3D Brain sphere so the selected neuron swings to front center!
+      const rXZ = Math.hypot(n.x, n.z);
+      if (rXZ > 4 || Math.abs(n.y) > 4) {
+        const desiredY = Math.atan2(-n.x, -n.z);
+        const desiredX = Math.max(-1.35, Math.min(1.35, Math.atan2(-n.y, Math.max(1, rXZ))));
+        targetCam.rotY = shortestAngleTarget(cam.rotY, desiredY);
+        targetCam.rotX = desiredX;
+      }
+      targetCam.x = 0; targetCam.y = 0;
+      if (targetCam.zoom < 1.12) targetCam.zoom = 1.25;
+      autoOrbit = false;
+      toggleOrbitBtn.classList.remove("active");
+    }
   }
 
   function selectNode(id, panTo = true, openInspector = true) {
@@ -1197,7 +1395,6 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
   document.getElementById("themeToggle").onclick = () => document.body.classList.toggle("light");
 
   renderDocList();
-  // Pre-populate inspector with Act 2560 quietly while keeping inspector drawer collapsed on initial load for full-canvas beauty
   const initialDoc = allDocs.find(d => d.doc_type === "พ.ร.บ.") || allDocs[0];
   if (initialDoc) {
     selectedId = initialDoc.id;
@@ -1230,12 +1427,12 @@ def write_web_scanner(
 
     meta = graph_data.get("meta", {})
     sc = meta.get("status_counts", {})
-    readme = f"""# 🧠 gprocurement-brain — Neuro-Link Legal Brain & Obsidian Vault
+    readme = f"""# 🧠 gprocurement-brain — 3D Neuro-Link Legal Brain & Obsidian Vault
 
 คลังสมองกฎหมายจัดซื้อจัดจ้างภาครัฐของไทย (พ.ร.บ. พ.ศ. 2560 · กฎกระทรวง · ระเบียบกระทรวงการคลัง · หนังสือเวียน กวจ.) สร้างและอัปเดตอัตโนมัติทุกเช้า 07:00 น. (`Asia/Bangkok`)
 
-## 🔬 เปิดเครื่องสแกนสมองทันที (ไม่ต้องติดตั้งโปรแกรม)
-- **Web Brain X-Ray Scanner:** https://toonsmith1.github.io/gprocurement-brain/
+## 🔬 เปิดเครื่องสแกนสมอง 3D ทันที (ไม่ต้องติดตั้งโปรแกรม)
+- **3D Web Brain X-Ray Scanner:** https://toonsmith1.github.io/gprocurement-brain/
 
 ## 🗂️ เปิดเป็น Obsidian Vault (ไม่ต้องใช้ Google Drive for Desktop)
 1. โคลนด้วย Git (`git clone https://github.com/toonsmith1/gprocurement-brain.git`) หรือกด **Code → Download ZIP**
