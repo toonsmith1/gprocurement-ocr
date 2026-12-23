@@ -14,7 +14,8 @@ __pycache__/
 tmp_pdfs/
 logs/
 *.log
+*.tmp
 
-# Generated outputs & runtime state (uncomment if you want to commit them)
-output/
-state/
+# Runtime lock & in-progress checkpoints (keep state/processed.json & output/ tracked)
+state/checkpoints/
+state/run.lock
