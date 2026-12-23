@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 
 from dotenv import load_dotenv
+
+from .exclude import load_custom_exclude_keywords
 
 
 def _parse_bool(value: Optional[str], default: bool = False) -> bool:
@@ -60,12 +62,19 @@ class Config:
     request_timeout: int
     max_retries: int
 
+    exclude_routine_notices: bool = True
+    exclude_keywords: Tuple[str, ...] = field(default_factory=tuple)
+
     dry_run: bool = False
     limit: Optional[int] = None
 
     @property
     def cancelled_index_path(self) -> Path:
         return self.output_dir / "CANCELLED_INDEX.md"
+
+    @property
+    def excluded_index_path(self) -> Path:
+        return self.output_dir / "EXCLUDED_INDEX.md"
 
     @property
     def checkpoint_dir(self) -> Path:
@@ -92,6 +101,7 @@ def load_config(
     urls_file: Optional[Path] = None,
     dry_run: bool = False,
     limit: Optional[int] = None,
+    disable_exclude: bool = False,
 ) -> Config:
     """Load runtime configuration from .env and environment variables."""
     env_path = env_file if env_file is not None else (project_root / ".env")
@@ -112,6 +122,20 @@ def load_config(
         if urls_file is not None
         else _resolve_path(project_root, os.getenv("URLS_FILE", "urls.txt"))
     )
+
+    if disable_exclude:
+        exclude_routine = False
+        custom_keywords: Tuple[str, ...] = ()
+    else:
+        exclude_routine = _parse_bool(os.getenv("EXCLUDE_ROUTINE_NOTICES"), default=True)
+        kw_file_raw = os.getenv("EXCLUDE_KEYWORDS_FILE", "exclude_keywords.txt").strip()
+        kw_file = _resolve_path(project_root, kw_file_raw) if kw_file_raw else None
+        custom_keywords = tuple(
+            load_custom_exclude_keywords(
+                env_keywords=os.getenv("EXCLUDE_KEYWORDS", ""),
+                keywords_file=kw_file,
+            )
+        )
 
     return Config(
         project_root=project_root,
@@ -136,6 +160,8 @@ def load_config(
         pdf_max_image_dim=max(600, _parse_int(os.getenv("PDF_MAX_IMAGE_DIM"), 1800)),
         request_timeout=max(5, _parse_int(os.getenv("REQUEST_TIMEOUT"), 30)),
         max_retries=max(1, _parse_int(os.getenv("MAX_RETRIES"), 3)),
+        exclude_routine_notices=exclude_routine,
+        exclude_keywords=custom_keywords,
         dry_run=dry_run,
         limit=limit,
     )

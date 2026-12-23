@@ -14,6 +14,7 @@ from PIL import Image
 
 from src.cancelled import detect_cancelled
 from src.crawler import DocumentItem, find_next_page_url, parse_page_items
+from src.exclude import detect_excluded, load_custom_exclude_keywords
 from src.ocr import TyphoonOcrProcessor, render_pdf_page_to_png, sanitize_filename, save_ocr_outputs
 from src.state import StateStore
 from src.urls_loader import derive_category_from_url, load_urls
@@ -97,6 +98,75 @@ class TestCancelledDetection(unittest.TestCase):
                 self.assertIsNone(reason, f"False positive on active doc: {title} -> {reason}")
 
 
+class TestRoutineNoticeExclusion(unittest.TestCase):
+    def test_true_positives_debarment_training_and_invitations(self) -> None:
+        excluded_titles = [
+            "การเพิกถอนคำสั่งผู้ทิ้งงาน",
+            "การเพิกถอนรายชื่อผู้ทิ้งงาน",
+            "แจ้งเวียนรายชื่อผู้ทิ้งงาน บริษัท ตัวอย่าง จำกัด",
+            "แจ้งเวียนชื่อผู้ทิ้งงาน",
+            "แจ้งเป็นผู้ทิ้งงาน ห้างหุ้นส่วนจำกัด ก",
+            "ยกเลิกการเป็นผู้ทิ้งงาน",
+            "ประกาศรายชื่อผู้ทิ้งงาน ครั้งที่ 2/2569",
+            "ขอเชิญเข้าร่วมการฝึกอบรมการปฏิบัติงานในระบบจัดซื้อจัดจ้างภาครัฐด้วยอิเล็กทรอนิกส์ (e-GP)",
+            "ขอเชิญร่วมฝึกอบรมยื่นการข้อเสนอโดยวิธีคัดเลือกและวิธีเฉพาะเจาะจงผ่านระบบ e-GP",
+            "ขอเชิญเข้าร่วมสัมมนาโครงการรับฟังและแสดงความคิดเห็นการปฏิบัติตามกฎหมาย",
+            "การฝึกอบรมเชิงปฏิบัติการ การคำนวณราคากลางงานก่อสร้างของทางราชการด้วยอิเล็กทรอนิกส์",
+            'โครงการฝึกอบรมหลักสูตร "หลักเกณฑ์การขึ้นทะเบียนผู้ประกอบการงานก่อสร้าง" สำหรับผู้ประกอบการ',
+            "สำรวจความต้องการอบรมในหลักสูตรฝึกอบรมให้ความรู้เกี่ยวกับ พ.ร.บ. 2560",
+            "ขอเชิญเข้าร่วมการประชุมกลุ่มย่อย (Focus Group) เกี่ยวกับสินค้าที่จะเพิ่มเติมในระบบ e - catalog",
+            "ขอเชิญบันทึกข้อมูลสินค้าในระบบข้อมูลสินค้า (Electronic Catalog : e - catalog)",
+            "ขอเชิญบันทึกสินค้าในระบบข้อมูลสินค้า (e - catalog)",
+            "ขยายระยะเวลาบันทึกข้อมูลสินค้าในระบบข้อมูลสินค้า (Electronic Catalog : e - catalog)",
+            "สำรวจความเห็นเพื่อเพิ่มประสิทธิภาพระบบการจัดซื้อจัดจ้างภาครัฐด้วยอิเล็กทรอนิกส์ (e-GP)",
+            "การรับฟังความคิดเห็นร่างหลักเกณฑ์และวิธีการประเมินผลการปฏิบัติงานของผู้ประกอบการงานก่อสร้าง",
+            "ขอความอนุเคราะห์พิจารณาร่างรายละเอียดคุณลักษณะเฉพาะ (Specification) ของสินค้า",
+        ]
+        for title in excluded_titles:
+            with self.subTest(title=title):
+                reason = detect_excluded(title)
+                self.assertIsNotNone(reason, f"Expected excluded for: {title}")
+
+    def test_true_negatives_legal_guidelines_and_pricing_rules_must_stay(self) -> None:
+        kept_titles = [
+            "แนวทางการแจ้งเป็นผู้ทิ้งงานตามพระราชบัญญัติการจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ พ.ศ. 2560",
+            "การกำหนดแบบแจ้งผู้ทิ้งงาน",
+            "หลักเกณฑ์และวิธีการเพิกถอนการเป็นผู้ทิ้งงาน",
+            "ซ้อมความเข้าใจการสั่งให้เป็นผู้ทิ้งงานและการเพิกถอนการเป็นผู้ทิ้งงาน",
+            "กฎกระทรวงกำหนดการกระทำอันมีลักษณะเป็นการทิ้งงาน พ.ศ. 2569",
+            "การขึ้นใช้งานระบบประเมินผลการปฏิบัติงานของผู้ประกอบการในระบบ e-GP",
+            "เรื่อง การประกาศอัตราดอกเบี้ยเงินกู้สำหรับใช้เป็นเกณฑ์ในการคำนวณราคากลางงานก่อสร้างพร้อมตาราง Factor F",
+            "เรื่อง บัญชีค่าแรงงานสำหรับการถอดแบบคำนวณราคากลางงานก่อสร้าง",
+            "หลักเกณฑ์ราคากลางการจ้างที่ปรึกษาฉบับใหม่",
+            "การยกเลิกการไม่เปิดเผยสรุปข้อมูลการเสนอราคาเบื้องต้น",
+            "ขอยกเลิกหนังสือกรมบัญชีกลาง ด่วนที่สุด ที่ กค 0405.2/ว 50 ลงวันที่ 31 มกราคม 2562",
+            "สินค้าสำหรับดำเนินการจัดซื้อด้วยวิธีตลาดอิเล็กทรอนิกส์ (e - market) เพิ่มเติม",
+            "ขยายระยะเวลาบันทึกข้อมูลย้อนหลังสำหรับการจ้างออกแบบหรือควบคุมงานก่อสร้างผ่านระบบ e-GP",
+            "คู่มือแนวทางการประกาศรายละเอียดข้อมูลราคากลางและการคำนวณราคากลาง",
+            "หลักเกณฑ์การเบิกจ่ายค่าตอบแทนบุคคลหรือคณะกรรมการ",
+        ]
+        for title in kept_titles:
+            with self.subTest(title=title):
+                reason = detect_excluded(title)
+                self.assertIsNone(reason, f"False positive exclusion on legal doc: {title} -> {reason}")
+
+    def test_custom_keywords_and_file_loader(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            kw_file = Path(td) / "exclude_keywords.txt"
+            kw_file.write_text(
+                "# comment\nประชาสัมพันธ์กิจกรรม\nre:^แจ้งปิดปรับปรุงระบบ\n",
+                encoding="utf-8",
+            )
+            kws = load_custom_exclude_keywords(
+                env_keywords="กิจกรรมจิตอาสา,  ",
+                keywords_file=kw_file,
+            )
+            self.assertEqual(len(kws), 3)
+            self.assertIsNotNone(detect_excluded("แจ้งปิดปรับปรุงระบบ e-GP ชั่วคราว", enable_builtin=False, custom_keywords=kws))
+            self.assertIsNotNone(detect_excluded("เชิญร่วมกิจกรรมจิตอาสา", enable_builtin=False, custom_keywords=kws))
+            self.assertIsNone(detect_excluded("แนวทางปฏิบัติ e-GP", enable_builtin=False, custom_keywords=kws))
+
+
 class TestCrawlerParsing(unittest.TestCase):
     SAMPLE_HTML = """
     <html><body>
@@ -114,6 +184,13 @@ class TestCrawlerParsing(unittest.TestCase):
         <td><del>กฎกระทรวงฉบับเก่า พ.ศ. 2560</del></td>
         <td>กฎ/ระเบียบ</td>
         <td><a href="/wps/wcm/connect/088e6f93-a2f8-4bcb-9337-d0c5c20c8a1f/old.pdf?MOD=AJPERES">ขนาด : 50 KB</a></td>
+      </tr>
+      <tr>
+        <td></td>
+        <td><script>setFullDateByLocale('2026/09/18')</script></td>
+        <td>การเพิกถอนคำสั่งผู้ทิ้งงาน</td>
+        <td>กฎ/ระเบียบ</td>
+        <td><a href="/wps/wcm/connect/22222222-3333-4444-5555-666666666666/debar.pdf?MOD=AJPERES">ขนาด : 30 KB</a></td>
       </tr>
       <tr>
         <td></td>
@@ -137,17 +214,24 @@ class TestCrawlerParsing(unittest.TestCase):
         base = "https://www.gprocurement.go.th/wps/portal/egp/Regulation/ministerial_regulations/dz/d5/base/"
         items, non_pdf = parse_page_items(self.SAMPLE_HTML, base, "ministerial_regulations", page_num=1)
         self.assertEqual(non_pdf, 1)
-        self.assertEqual(len(items), 2)
+        self.assertEqual(len(items), 3)
 
         self.assertEqual(items[0].uuid, "5fa2c834-2be0-4e7a-a1e5-dbd61f423219")
         self.assertEqual(items[0].doc_no, "กค 0405/ว 10")
         self.assertEqual(items[0].doc_date, "2026-07-27")
         self.assertEqual(items[0].filename, "test file.PDF")
         self.assertFalse(items[0].is_cancelled)
+        self.assertFalse(items[0].is_excluded)
 
         self.assertEqual(items[1].uuid, "088e6f93-a2f8-4bcb-9337-d0c5c20c8a1f")
         self.assertTrue(items[1].is_cancelled)
+        self.assertFalse(items[1].is_excluded)
         self.assertIn("del", items[1].cancelled_reason or "")
+
+        self.assertEqual(items[2].uuid, "22222222-3333-4444-5555-666666666666")
+        self.assertFalse(items[2].is_cancelled)
+        self.assertTrue(items[2].is_excluded)
+        self.assertIn("debarment", items[2].excluded_reason or "")
 
         next_url = find_next_page_url(self.SAMPLE_HTML, base)
         self.assertEqual(
@@ -172,6 +256,7 @@ class TestStateAndCancelledIndex(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             state_path = Path(td) / "state" / "processed.json"
             index_path = Path(td) / "output" / "CANCELLED_INDEX.md"
+            excluded_index_path = Path(td) / "output" / "EXCLUDED_INDEX.md"
 
             store = StateStore(state_path)
             store.mark_skipped_cancelled(
@@ -183,6 +268,16 @@ class TestStateAndCancelledIndex(unittest.TestCase):
                 filename="test.pdf",
                 pdf_url="https://www.gprocurement.go.th/wps/wcm/connect/11111111-2222-3333-4444-555555555555/test.pdf",
                 reason="Matched cancelled tag in title: (ยกเลิก)",
+            )
+            store.mark_skipped_excluded(
+                uuid="22222222-3333-4444-5555-666666666666",
+                category="cgd_letter",
+                title="การเพิกถอนคำสั่งผู้ทิ้งงาน",
+                doc_no="",
+                doc_date="2026-09-18",
+                filename="debar.pdf",
+                pdf_url="https://www.gprocurement.go.th/wps/wcm/connect/22222222-3333-4444-5555-666666666666/debar.pdf",
+                reason="Excluded routine notice (debarment order/revocation): การเพิกถอนคำสั่งผู้ทิ้งงาน",
             )
             store.mark_failed(
                 uuid="99999999-2222-3333-4444-555555555555",
@@ -199,15 +294,24 @@ class TestStateAndCancelledIndex(unittest.TestCase):
             reloaded = StateStore(state_path)
             self.assertTrue(reloaded.is_handled("11111111-2222-3333-4444-555555555555"))
             self.assertEqual(reloaded.get_status("11111111-2222-3333-4444-555555555555"), "skipped_cancelled")
+            self.assertTrue(reloaded.is_handled("22222222-3333-4444-5555-666666666666"))
+            self.assertFalse(reloaded.is_handled("22222222-3333-4444-5555-666666666666", include_excluded=False))
             # Failed items must NOT be treated as handled so next run retries them
             self.assertFalse(reloaded.is_handled("99999999-2222-3333-4444-555555555555"))
 
+            # CANCELLED_INDEX.md stays pure (does NOT include excluded notices)
             count = reloaded.write_cancelled_index(index_path)
             self.assertEqual(count, 1)
             md = index_path.read_text(encoding="utf-8")
             self.assertIn("กฎกระทรวง \\| ทดสอบ (ยกเลิก)", md)
-            self.assertIn("ministerial_regulations", md)
-            self.assertIn("Matched cancelled tag in title: (ยกเลิก)", md)
+            self.assertNotIn("การเพิกถอนคำสั่งผู้ทิ้งงาน", md)
+
+            # EXCLUDED_INDEX.md records only excluded notices
+            ex_count = reloaded.write_excluded_index(excluded_index_path)
+            self.assertEqual(ex_count, 1)
+            ex_md = excluded_index_path.read_text(encoding="utf-8")
+            self.assertIn("การเพิกถอนคำสั่งผู้ทิ้งงาน", ex_md)
+            self.assertIn("22222222-3333-4444-5555-666666666666", ex_md)
 
 
 class TestOcrPipelineWithPypdfium2(unittest.TestCase):

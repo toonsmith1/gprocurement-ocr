@@ -10,13 +10,14 @@ import time
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Set, Tuple
+from typing import List, Optional, Sequence, Set, Tuple
 from urllib.parse import unquote_plus, urljoin
 
 import requests
 from bs4 import BeautifulSoup, Tag
 
 from .cancelled import detect_cancelled
+from .exclude import detect_excluded
 
 logger = logging.getLogger(__name__)
 
@@ -52,10 +53,15 @@ class DocumentItem:
     page_num: int
     source_page_url: str
     cancelled_reason: Optional[str] = None
+    excluded_reason: Optional[str] = None
 
     @property
     def is_cancelled(self) -> bool:
         return self.cancelled_reason is not None
+
+    @property
+    def is_excluded(self) -> bool:
+        return self.excluded_reason is not None
 
 
 @dataclass
@@ -137,6 +143,9 @@ def parse_page_items(
     page_url: str,
     category: str,
     page_num: int,
+    *,
+    exclude_routine_notices: bool = True,
+    custom_exclude_keywords: Sequence[str] = (),
 ) -> Tuple[List[DocumentItem], int]:
     """Parse all PDF document items from a single listing page HTML."""
     soup = BeautifulSoup(html, "html.parser")
@@ -189,6 +198,13 @@ def parse_page_items(
             html_element=inspect_node,
             filename=filename,
         )
+        excluded_reason: Optional[str] = None
+        if cancelled_reason is None and (exclude_routine_notices or custom_exclude_keywords):
+            excluded_reason = detect_excluded(
+                title=title,
+                enable_builtin=exclude_routine_notices,
+                custom_keywords=custom_exclude_keywords,
+            )
 
         items.append(
             DocumentItem(
@@ -203,6 +219,7 @@ def parse_page_items(
                 page_num=page_num,
                 source_page_url=page_url,
                 cancelled_reason=cancelled_reason,
+                excluded_reason=excluded_reason,
             )
         )
 
@@ -258,11 +275,15 @@ class GProcurementCrawler:
         delay_max: float = 5.0,
         timeout: int = 30,
         max_retries: int = 3,
+        exclude_routine_notices: bool = True,
+        custom_exclude_keywords: Sequence[str] = (),
     ) -> None:
         self.delay_min = delay_min
         self.delay_max = delay_max
         self.timeout = timeout
         self.max_retries = max_retries
+        self.exclude_routine_notices = exclude_routine_notices
+        self.custom_exclude_keywords = tuple(custom_exclude_keywords)
         self.session = requests.Session()
         self.session.headers.update(DEFAULT_HEADERS)
         self._has_made_request = False
@@ -344,6 +365,8 @@ class GProcurementCrawler:
                 page_url=final_url,
                 category=category,
                 page_num=page_num,
+                exclude_routine_notices=self.exclude_routine_notices,
+                custom_exclude_keywords=self.custom_exclude_keywords,
             )
             non_pdf_total += non_pdf
 
@@ -366,13 +389,15 @@ class GProcurementCrawler:
                     new_on_page += 1
 
             cancelled_on_page = sum(1 for it in page_items if it.is_cancelled)
+            excluded_on_page = sum(1 for it in page_items if it.is_excluded)
             logger.info(
-                "[%s] Page %d: found %d PDF(s) (%d new unique, %d cancelled)",
+                "[%s] Page %d: found %d PDF(s) (%d new unique, %d cancelled, %d excluded)",
                 category,
                 page_num,
                 len(page_items),
                 new_on_page,
                 cancelled_on_page,
+                excluded_on_page,
             )
 
             next_url = find_next_page_url(resp.text, final_url)

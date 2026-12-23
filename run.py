@@ -27,6 +27,7 @@ except ImportError:  # pragma: no cover - non-POSIX fallback
 
 from src.config import Config, load_config
 from src.crawler import CrawlResult, DocumentItem, GProcurementCrawler
+from src.exclude import describe_filter_status
 from src.ocr import TyphoonOcrProcessor, save_ocr_outputs
 from src.state import StateStore
 from src.urls_loader import load_urls
@@ -69,6 +70,7 @@ class RunStats:
     non_pdf_skipped: int = 0
     already_handled: int = 0
     cancelled_skipped: int = 0
+    excluded_skipped: int = 0
     revoked_after_ocr: int = 0
     ocr_succeeded: int = 0
     ocr_failed: int = 0
@@ -103,7 +105,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Crawl and list all pages/items (including cancelled detection) without downloading, OCRing, or mutating state.",
+        help="Crawl and list all pages/items (including cancelled & excluded detection) without downloading, OCRing, or mutating state.",
     )
     parser.add_argument(
         "--limit",
@@ -127,9 +129,14 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Path to .env file (default: ./.env).",
     )
     parser.add_argument(
+        "--no-exclude",
+        action="store_true",
+        help="Disable routine-notice exclusion filter (training invitations, individual debarment orders, etc.) for this run.",
+    )
+    parser.add_argument(
         "--rebuild-cancelled-index",
         action="store_true",
-        help="Rebuild output/CANCELLED_INDEX.md from state/processed.json and exit.",
+        help="Rebuild output/CANCELLED_INDEX.md (and EXCLUDED_INDEX.md if applicable) from state/processed.json and exit.",
     )
     parser.add_argument(
         "-v",
@@ -148,6 +155,8 @@ def _print_dry_run_category(
     state: StateStore,
     stats: RunStats,
     limit: Optional[int],
+    *,
+    exclude_active: bool = True,
 ) -> None:
     print()
     print("=" * 88)
@@ -172,9 +181,15 @@ def _print_dry_run_category(
         elif prev_status == "skipped_cancelled":
             tag = "SKIP_CANCELLED(saved)"
             stats.already_handled += 1
+        elif prev_status == "skipped_excluded" and exclude_active:
+            tag = "SKIP_EXCLUDED(saved)"
+            stats.already_handled += 1
         elif item.is_cancelled:
             tag = "SKIP_CANCELLED"
             stats.cancelled_skipped += 1
+        elif item.is_excluded:
+            tag = "SKIP_EXCLUDED"
+            stats.excluded_skipped += 1
         elif limit is not None and stats.would_process >= limit:
             tag = "DEFERRED(limit)"
             stats.deferred_by_limit += 1
@@ -187,6 +202,8 @@ def _print_dry_run_category(
         print(f"       UUID: {item.uuid} | File: {item.filename}")
         if item.is_cancelled:
             print(f"       Reason: {item.cancelled_reason}")
+        elif item.is_excluded:
+            print(f"       Reason: {item.excluded_reason}")
 
 
 def _process_category_live(
@@ -200,6 +217,8 @@ def _process_category_live(
     """Process items in a category. Returns True if --limit was reached."""
     logger = logging.getLogger(__name__)
     cancelled_updated = False
+    excluded_updated = False
+    exclude_active = config.exclude_routine_notices or bool(config.exclude_keywords)
 
     for item in crawl_res.items:
         prev_status = state.get_status(item.uuid)
@@ -226,7 +245,7 @@ def _process_category_live(
             stats.revoked_after_ocr += 1
             continue
 
-        if state.is_handled(item.uuid):
+        if state.is_handled(item.uuid, include_excluded=exclude_active):
             stats.already_handled += 1
             logger.debug("Skipping already handled UUID %s (%s)", item.uuid, prev_status)
             continue
@@ -252,6 +271,27 @@ def _process_category_live(
             stats.cancelled_skipped += 1
             continue
 
+        if item.is_excluded:
+            logger.info(
+                "[%s] SKIP EXCLUDED: %s | Reason: %s",
+                item.category,
+                item.title,
+                item.excluded_reason,
+            )
+            state.mark_skipped_excluded(
+                uuid=item.uuid,
+                category=item.category,
+                title=item.title,
+                doc_no=item.doc_no,
+                doc_date=item.doc_date,
+                filename=item.filename,
+                pdf_url=item.pdf_url,
+                reason=item.excluded_reason or "Excluded routine notice",
+            )
+            excluded_updated = True
+            stats.excluded_skipped += 1
+            continue
+
         if config.limit is not None and (stats.ocr_succeeded + stats.ocr_failed) >= config.limit:
             stats.deferred_by_limit += 1
             continue
@@ -261,6 +301,10 @@ def _process_category_live(
     if cancelled_updated:
         count = state.write_cancelled_index(config.cancelled_index_path)
         logger.info("Updated %s (%d cancelled entries total)", config.cancelled_index_path, count)
+
+    if excluded_updated:
+        count = state.write_excluded_index(config.excluded_index_path)
+        logger.info("Updated %s (%d excluded entries total)", config.excluded_index_path, count)
 
     return config.limit is not None and (stats.ocr_succeeded + stats.ocr_failed) >= config.limit
 
@@ -350,6 +394,7 @@ def run(argv: Optional[List[str]] = None) -> int:
         urls_file=args.urls,
         dry_run=args.dry_run,
         limit=args.limit,
+        disable_exclude=args.no_exclude,
     )
     setup_logging(config.log_file, dry_run=config.dry_run, verbose=args.verbose)
     logger = logging.getLogger(__name__)
@@ -359,6 +404,9 @@ def run(argv: Optional[List[str]] = None) -> int:
     if args.rebuild_cancelled_index:
         count = state.write_cancelled_index(config.cancelled_index_path)
         logger.info("Rebuilt %s (%d entries)", config.cancelled_index_path, count)
+        if state.get_excluded_items():
+            ex_count = state.write_excluded_index(config.excluded_index_path)
+            logger.info("Rebuilt %s (%d entries)", config.excluded_index_path, ex_count)
         return 0
 
     if not config.dry_run:
@@ -399,14 +447,19 @@ def _execute_run(
     mode_label: str,
 ) -> int:
     logger = logging.getLogger(__name__)
+    filter_desc = describe_filter_status(
+        enable_builtin=config.exclude_routine_notices,
+        custom_keywords=config.exclude_keywords,
+    )
     logger.info(
-        "Starting gprocurement-ocr [%s] | categories=%d | delay=%.1f-%.1fs | chunk=%d (cooldown %.1fs) | limit=%s | keep_pdf=%s",
+        "Starting gprocurement-ocr [%s] | categories=%d | delay=%.1f-%.1fs | chunk=%d (cooldown %.1fs) | filter=%s | limit=%s | keep_pdf=%s",
         mode_label,
         len(targets),
         config.request_delay_min,
         config.request_delay_max,
         config.ocr_chunk_size,
         config.ocr_chunk_cooldown,
+        filter_desc,
         config.limit if config.limit is not None else "unlimited",
         config.keep_pdf,
     )
@@ -416,6 +469,8 @@ def _execute_run(
         delay_max=config.request_delay_max,
         timeout=config.request_timeout,
         max_retries=config.max_retries,
+        exclude_routine_notices=config.exclude_routine_notices,
+        custom_exclude_keywords=config.exclude_keywords,
     )
 
     ocr: Optional[TyphoonOcrProcessor] = None
@@ -436,6 +491,7 @@ def _execute_run(
 
     stats = RunStats()
     started = time.monotonic()
+    exclude_active = config.exclude_routine_notices or bool(config.exclude_keywords)
 
     for target in targets:
         stats.categories += 1
@@ -450,7 +506,13 @@ def _execute_run(
         stats.non_pdf_skipped += crawl_res.non_pdf_skipped
 
         if config.dry_run:
-            _print_dry_run_category(crawl_res, state, stats, config.limit)
+            _print_dry_run_category(
+                crawl_res,
+                state,
+                stats,
+                config.limit,
+                exclude_active=exclude_active,
+            )
         else:
             assert ocr is not None
             limit_reached = _process_category_live(crawl_res, config, crawler, ocr, state, stats)
@@ -469,6 +531,8 @@ def _execute_run(
         print(f"  Non-PDF links skipped: {stats.non_pdf_skipped}")
     print(f"  Already handled      : {stats.already_handled}")
     print(f"  Cancelled (skipped)  : {stats.cancelled_skipped}")
+    if stats.excluded_skipped:
+        print(f"  Excluded (filtered)  : {stats.excluded_skipped}")
     if stats.revoked_after_ocr:
         print(f"  Revoked (after OCR)  : {stats.revoked_after_ocr}")
     if config.dry_run:

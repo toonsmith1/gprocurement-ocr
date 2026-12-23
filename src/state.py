@@ -60,9 +60,12 @@ class StateStore:
         entry = self.get(uuid)
         return entry.get("status") if isinstance(entry, dict) else None
 
-    def is_handled(self, uuid: str) -> bool:
-        """Return True if UUID is already completed or recorded as cancelled/revoked."""
-        return self.get_status(uuid) in {"done", "skipped_cancelled", "revoked_after_ocr"}
+    def is_handled(self, uuid: str, *, include_excluded: bool = True) -> bool:
+        """Return True if UUID is already completed or recorded as cancelled/revoked/excluded."""
+        handled = {"done", "skipped_cancelled", "revoked_after_ocr"}
+        if include_excluded:
+            handled.add("skipped_excluded")
+        return self.get_status(uuid) in handled
 
     def mark_done(
         self,
@@ -111,6 +114,35 @@ class StateStore:
         self.data["items"][uuid] = {
             "uuid": uuid,
             "status": "skipped_cancelled",
+            "category": category,
+            "title": title,
+            "doc_no": doc_no,
+            "doc_date": doc_date,
+            "filename": filename,
+            "pdf_url": pdf_url,
+            "reason": reason,
+            "detected_at": detected_at,
+        }
+        self.save()
+
+    def mark_skipped_excluded(
+        self,
+        *,
+        uuid: str,
+        category: str,
+        title: str,
+        doc_no: str,
+        doc_date: str,
+        filename: str,
+        pdf_url: str,
+        reason: str,
+    ) -> None:
+        """Record a non-legal/routine notice skipped by the exclusion filter."""
+        existing = self.get(uuid) or {}
+        detected_at = existing.get("detected_at") or _now_iso()
+        self.data["items"][uuid] = {
+            "uuid": uuid,
+            "status": "skipped_excluded",
             "category": category,
             "title": title,
             "doc_no": doc_no,
@@ -208,6 +240,22 @@ class StateStore:
         )
         return items
 
+    def get_excluded_items(self) -> List[Dict[str, Any]]:
+        items = [
+            entry
+            for entry in self.data["items"].values()
+            if isinstance(entry, dict) and entry.get("status") == "skipped_excluded"
+        ]
+        items.sort(
+            key=lambda x: (
+                x.get("category", ""),
+                x.get("detected_at", ""),
+                x.get("title", ""),
+                x.get("uuid", ""),
+            )
+        )
+        return items
+
     def write_cancelled_index(self, output_path: Path) -> int:
         """Regenerate output/CANCELLED_INDEX.md from all cancelled and retroactively revoked entries."""
         cancelled = self.get_cancelled_items()
@@ -250,3 +298,46 @@ class StateStore:
         tmp_path.write_text("\n".join(lines), encoding="utf-8")
         os.replace(tmp_path, output_path)
         return len(cancelled)
+
+    def write_excluded_index(self, output_path: Path) -> int:
+        """Regenerate output/EXCLUDED_INDEX.md from routine non-legal notices skipped by filter."""
+        excluded = self.get_excluded_items()
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+
+        lines = [
+            "# รายการเอกสารที่กรองข้าม (Excluded Routine Notices Index)",
+            "",
+            "> รายการต่อไปนี้เป็นหนังสือแจ้งเวียนทั่วไปที่ไม่ใช่หลักเกณฑ์/กฎระเบียบ (เช่น ขอเชิญฝึกอบรม, Focus Group, บันทึกสินค้า e-catalog, หรือคำสั่งผู้ทิ้งงาน/เพิกถอนผู้ทิ้งงานรายกรณี) จึงถูกข้ามก่อนดาวน์โหลดและ OCR เพื่อประหยัดโควต้าและไม่ให้รบกวน Legal Brain",
+            "",
+            f"- อัปเดตล่าสุด: `{_now_iso()}`",
+            f"- จำนวนรายการที่กรองข้ามทั้งหมด: **{len(excluded)}** รายการ",
+            "",
+        ]
+
+        if not excluded:
+            lines.append("_ยังไม่มีรายการที่ถูกกรองข้ามในระบบ_")
+            lines.append("")
+        else:
+            lines.extend(
+                [
+                    "| # | วันที่พบ | หมวด | ชื่อเรื่อง | เหตุผลที่กรองข้าม | UUID | ลิงก์ PDF ต้นฉบับ |",
+                    "|---:|---|---|---|---|---|---|",
+                ]
+            )
+            for idx, item in enumerate(excluded, start=1):
+                detected = _escape_md_cell(str(item.get("detected_at", ""))[:10])
+                category = _escape_md_cell(str(item.get("category", "")))
+                title = _escape_md_cell(str(item.get("title", "")))
+                reason = _escape_md_cell(str(item.get("reason", "")))
+                uuid_cell = _escape_md_cell(str(item.get("uuid", "")))
+                pdf_url = str(item.get("pdf_url", "")).strip()
+                link_cell = f"[PDF]({pdf_url})" if pdf_url else "-"
+                lines.append(
+                    f"| {idx} | {detected} | {category} | {title} | {reason} | `{uuid_cell}` | {link_cell} |"
+                )
+            lines.append("")
+
+        tmp_path = output_path.with_suffix(output_path.suffix + ".tmp")
+        tmp_path.write_text("\n".join(lines), encoding="utf-8")
+        os.replace(tmp_path, output_path)
+        return len(excluded)
