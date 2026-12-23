@@ -19,3 +19,6 @@ logs/
 # Runtime lock & in-progress checkpoints (keep state/processed.json & output/ tracked)
 state/checkpoints/
 state/run.lock
+
+# Generated Obsidian Vault (sync separately via Obsidian Git / rclone / Syncthing)
+vault/

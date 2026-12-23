@@ -1,0 +1,550 @@
+"""Obsidian X-Ray Vault writer for the Neuro-Link Brain.
+
+Generates:
+- 00_MOC/BRAIN_MAP.md          (Single Cortex entry point for AI & humans)
+- 00_MOC/หัวข้อ/<topic>.md      (Topic Hub Neurons)
+- 00_MOC/มาตรา/มาตรา_<N>.md     (Act Section Hub Neurons)
+- 00_MOC/CANCELLED_INDEX.md    (Cancelled & Superseded documents table)
+- 01_เอกสาร/<category>/*.md     (Memory Neurons — strictly preserves user's ## บันทึกส่วนตัว)
+- 99_System/neuro_graph.json   (Machine-readable Neuro-Link graph for AI agents)
+- 99_System/BRAIN_HEALTH.md    (Brain diagnostic report)
+- .obsidian/graph.json         (Pre-configured X-Ray colors if absent)
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List
+
+import yaml
+
+from .models import Neuron, write_text_atomic
+
+USER_NOTES_HEADER = "## บันทึกส่วนตัว (My Notes)"
+USER_NOTES_END_MARKER = "<!-- USER_NOTES_END -->"
+
+STATUS_BADGE: Dict[str, str] = {
+    "active": "🟢 มีผลบังคับใช้ (Active)",
+    "amended": "🟡 มีผลบังคับใช้ — มีฉบับแก้ไขเพิ่มเติม (Amended)",
+    "superseded": "🔴 ถูกแทนที่ด้วยฉบับใหม่แล้ว (Superseded)",
+    "cancelled": "🔴 ยกเลิกแล้ว (Cancelled)",
+}
+
+DEFAULT_OBSIDIAN_GRAPH_CONFIG: Dict[str, Any] = {
+    "collapse-filter": False,
+    "search": "",
+    "showTags": False,
+    "showAttachments": False,
+    "hideUnresolved": False,
+    "showOrphans": True,
+    "collapse-color-groups": False,
+    "colorGroups": [
+        {"query": "path:00_MOC", "color": {"a": 1, "rgb": 2450155}},
+        {"query": "tag:#status/active", "color": {"a": 1, "rgb": 1482068}},
+        {"query": "tag:#status/amended", "color": {"a": 1, "rgb": 14329120}},
+        {"query": "tag:#status/superseded OR tag:#status/cancelled", "color": {"a": 1, "rgb": 14431557}},
+    ],
+    "collapse-display": False,
+    "showArrow": True,
+    "textFadeMultiplier": 0,
+    "nodeSizeMultiplier": 1.15,
+    "lineSizeMultiplier": 1,
+    "collapse-forces": False,
+    "centerStrength": 0.45,
+    "repelStrength": 12,
+    "linkStrength": 0.8,
+    "linkDistance": 220,
+}
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def _extract_existing_user_notes(md_path: Path) -> str:
+    """Preserve user's personal notes block if the vault file was already edited in Obsidian."""
+    if not md_path.exists():
+        return ""
+    text = md_path.read_text(encoding="utf-8")
+    start_idx = text.find(USER_NOTES_HEADER)
+    if start_idx == -1:
+        return ""
+    after_header = text[start_idx + len(USER_NOTES_HEADER) :]
+    end_idx = after_header.find(USER_NOTES_END_MARKER)
+    if end_idx != -1:
+        block = after_header[:end_idx]
+    else:
+        # Fallback: stop at next H2 heading
+        m = re.search(r"\n##\s+", after_header)
+        block = after_header[: m.start()] if m else after_header
+    return block.strip()
+
+
+def _wikilink(note_name: str, alias: str = "") -> str:
+    if alias and alias != note_name:
+        return f"[[{note_name}|{alias}]]"
+    return f"[[{note_name}]]"
+
+
+def _sec_note_name(section_label: str) -> str:
+    # "มาตรา 56" -> "มาตรา_56"
+    return section_label.replace(" ", "_")
+
+
+def _escape_md_cell(text: str) -> str:
+    return (text or "").replace("\r", " ").replace("\n", " ").replace("|", "\\|").strip()
+
+
+def _render_memory_neuron(
+    neuron: Neuron,
+    by_id: Dict[str, Neuron],
+    existing_user_notes: str,
+) -> str:
+    tags = [
+        f"status/{neuron.status}",
+        f"type/{neuron.doc_type}",
+        f"lang/{neuron.lang}",
+        *[f"topic/{t}" for t in neuron.topics],
+    ]
+
+    fm: Dict[str, Any] = {
+        "id": neuron.id,
+        "uuid": neuron.uuid,
+        "title": neuron.title,
+        "doc_type": neuron.doc_type,
+        "category": neuron.category,
+        "lang": neuron.lang,
+        "status": neuron.status,
+        "doc_no": neuron.doc_no,
+        "doc_date": neuron.doc_date,
+        "year_be": neuron.year_be,
+        "edition": neuron.edition,
+        "pages": neuron.pages,
+        "source_url": neuron.source_url,
+        "summary_1line": neuron.summary_1line,
+        "topics": [f"[[{t}]]" for t in neuron.topics],
+        "cites_sections": [f"[[{_sec_note_name(s)}|{s}]]" for s in neuron.cites_sections],
+        "amends": [_wikilink(by_id[i].note_name) for i in neuron.amends if i in by_id],
+        "amended_by": [_wikilink(by_id[i].note_name) for i in neuron.amended_by if i in by_id],
+        "supersedes": [_wikilink(by_id[i].note_name) for i in neuron.supersedes if i in by_id],
+        "superseded_by": [_wikilink(by_id[i].note_name) for i in neuron.superseded_by if i in by_id],
+        "related": [_wikilink(by_id[i].note_name) for i in neuron.related if i in by_id],
+        "tags": tags,
+        "ai_enriched": neuron.ai_enriched,
+        "ai_model": neuron.ai_model,
+    }
+    yaml_str = yaml.safe_dump(fm, allow_unicode=True, sort_keys=False, width=1000).strip()
+
+    lines: List[str] = [
+        "---",
+        yaml_str,
+        "---",
+        "",
+        f"# {neuron.title}",
+        "",
+        "<!-- AUTO_SYNAPSE_START -->",
+    ]
+
+    # Status alert banner
+    if neuron.status in {"cancelled", "superseded"}:
+        lines.append("> [!DANGER] เอกสารนี้ไม่มีผลบังคับใช้แล้ว")
+        if neuron.cancelled_reason:
+            lines.append(f"> - เหตุผล: {neuron.cancelled_reason}")
+        if neuron.superseded_by:
+            links = ", ".join(_wikilink(by_id[i].note_name) for i in neuron.superseded_by if i in by_id)
+            lines.append(f"> - **ดูฉบับใหม่ที่แทนที่:** {links}")
+        lines.append("")
+    elif neuron.status == "amended":
+        links = ", ".join(_wikilink(by_id[i].note_name) for i in neuron.amended_by if i in by_id)
+        lines.append("> [!WARNING] เอกสารนี้ยังมีผลบังคับใช้ แต่มีการแก้ไขเพิ่มเติม")
+        lines.append(f"> - **ต้องอ่านควบคู่กับ:** {links}")
+        lines.append("")
+    else:
+        lines.append(f"> [!SUCCESS] สถานะ: {STATUS_BADGE[neuron.status]} | ลงวันที่: `{neuron.doc_date or '-'}`")
+        lines.append("")
+
+    # Summary & Key Points
+    if neuron.summary_1line:
+        lines.extend(["## สรุปสาระสำคัญ", "", f"**สรุป 1 บรรทัด:** {neuron.summary_1line}", ""])
+    if neuron.key_points:
+        for kp in neuron.key_points:
+            lines.append(f"- {kp}")
+        lines.append("")
+    if neuron.practical_notes:
+        lines.append("> [!TIP] ข้อควรระวังสำหรับเจ้าหน้าที่พัสดุ")
+        for pn in neuron.practical_notes:
+            lines.append(f"> - {pn}")
+        lines.append("")
+
+    # Typed Synapses Section
+    lines.extend(["## ความเชื่อมโยงทางกฎหมาย (Neuro Synapses)", ""])
+    lines.append(f"- **จุดศูนย์กลางสมอง:** [[BRAIN_MAP|🧠 แผนที่สมอง (BRAIN_MAP)]]")
+    if neuron.topics:
+        t_links = ", ".join(_wikilink(t) for t in neuron.topics)
+        lines.append(f"- **หัวข้อ (Topics):** {t_links}")
+    if neuron.cites_sections:
+        s_links = ", ".join(_wikilink(_sec_note_name(s), s) for s in neuron.cites_sections)
+        lines.append(f"- **อาศัยอำนาจ / อ้างถึง พ.ร.บ. 2560:** {s_links}")
+    if neuron.cites_clauses:
+        lines.append(f"- **อ้างถึงข้อระเบียบ:** {', '.join(neuron.cites_clauses)}")
+    if neuron.cites_circulars:
+        lines.append(f"- **อ้างถึงหนังสือเวียน:** {', '.join(neuron.cites_circulars)}")
+    if neuron.amends:
+        lines.append(
+            "- **แก้ไขเพิ่มเติมฉบับเดิม (Amends):** "
+            + ", ".join(_wikilink(by_id[i].note_name) for i in neuron.amends if i in by_id)
+        )
+    if neuron.amended_by:
+        lines.append(
+            "- **ถูกแก้ไขเพิ่มเติมโดย (Amended By):** "
+            + ", ".join(_wikilink(by_id[i].note_name) for i in neuron.amended_by if i in by_id)
+        )
+    if neuron.supersedes:
+        lines.append(
+            "- **ยกเลิก/แทนที่ฉบับเดิม (Supersedes):** "
+            + ", ".join(_wikilink(by_id[i].note_name) for i in neuron.supersedes if i in by_id)
+        )
+    if neuron.superseded_by:
+        lines.append(
+            "- **ถูกยกเลิก/แทนที่โดย (Superseded By):** "
+            + ", ".join(_wikilink(by_id[i].note_name) for i in neuron.superseded_by if i in by_id)
+        )
+    if neuron.related:
+        lines.append(
+            "- **เอกสารที่เกี่ยวข้อง / ฉบับแปล (Related):** "
+            + ", ".join(_wikilink(by_id[i].note_name) for i in neuron.related if i in by_id)
+        )
+    if neuron.source_url:
+        lines.append(f"- **ลิงก์ PDF ต้นฉบับ:** [เปิดไฟล์จาก gprocurement.go.th]({neuron.source_url})")
+    lines.extend(["", "<!-- AUTO_SYNAPSE_END -->", ""])
+
+    # Preserved Personal Notes Section
+    lines.append(USER_NOTES_HEADER)
+    lines.append("")
+    if existing_user_notes:
+        lines.append(existing_user_notes)
+    else:
+        lines.append("_พื้นที่สำหรับจดบันทึกส่วนตัวใน Obsidian (สคริปต์ build_brain.py จะไม่เขียนทับส่วนนี้)_")
+    lines.extend(["", USER_NOTES_END_MARKER, ""])
+
+    # Full OCR body (for non-cancelled docs)
+    if neuron.body_markdown.strip():
+        lines.extend(["## เนื้อหาฉบับเต็ม (จาก Typhoon OCR)", "", neuron.body_markdown.strip(), ""])
+
+    return "\n".join(lines)
+
+
+def _render_hub_table_rows(neuron_ids: List[str], by_id: Dict[str, Neuron]) -> List[str]:
+    rows = [
+        "| สถานะ | ปี พ.ศ. | ประเภท | เอกสาร (Neuron) | สรุป 1 บรรทัด / หมายเหตุ |",
+        "|---|---:|---|---|---|",
+    ]
+    for nid in neuron_ids:
+        n = by_id.get(nid)
+        if not n:
+            continue
+        icon = {"active": "🟢 active", "amended": "🟡 amended", "superseded": "🔴 superseded", "cancelled": "🔴 cancelled"}.get(
+            n.status, n.status
+        )
+        yr = str(n.year_be or "-")
+        link = _wikilink(n.note_name)
+        note = _escape_md_cell(n.summary_1line or n.title)
+        if n.amended_by:
+            ab = ", ".join(_wikilink(by_id[i].note_name) for i in n.amended_by if i in by_id)
+            note += f" *(แก้เพิ่มโดย: {ab})*"
+        if n.superseded_by:
+            sb = ", ".join(_wikilink(by_id[i].note_name) for i in n.superseded_by if i in by_id)
+            note += f" *(แทนที่โดย: {sb})*"
+        rows.append(f"| {icon} | {yr} | {n.doc_type} | {link} | {note} |")
+    return rows
+
+
+def _write_topic_hubs(vault_dir: Path, graph_data: Dict[str, Any], by_id: Dict[str, Neuron]) -> int:
+    topic_dir = vault_dir / "00_MOC" / "หัวข้อ"
+    topic_dir.mkdir(parents=True, exist_ok=True)
+    topics = graph_data["hubs"]["topics"]
+
+    for topic, buckets in topics.items():
+        active_ids = buckets["active"]
+        inactive_ids = buckets["inactive"]
+        lines = [
+            "---",
+            f'id: "HUB-TOPIC-{topic}"',
+            'hub_type: "topic"',
+            f'topic: "{topic}"',
+            f"active_count: {len(active_ids)}",
+            f"inactive_count: {len(inactive_ids)}",
+            "tags:",
+            "  - hub/topic",
+            "---",
+            "",
+            f"# 🧠 หัวข้อ: {topic}",
+            "",
+            f"กลับไปที่ [[BRAIN_MAP|แผนที่สมอง (BRAIN_MAP)]] | 🟢 มีผลบังคับใช้: **{len(active_ids)}** ฉบับ | 🔴 ยกเลิก/ถูกแทนที่: **{len(inactive_ids)}** ฉบับ",
+            "",
+            "## 🟢 กฎหมายที่มีผลบังคับใช้ (Active / Amended)",
+            "",
+        ]
+        if active_ids:
+            lines.extend(_render_hub_table_rows(active_ids, by_id))
+        else:
+            lines.append("_ยังไม่มีเอกสารที่มีผลบังคับใช้ในหัวข้อนี้_")
+        lines.append("")
+
+        if inactive_ids:
+            lines.extend(
+                [
+                    "## 🔴 เอกสารที่ยกเลิกหรือถูกแทนที่แล้ว (ไม่ควรนำไปใช้อ้างอิง)",
+                    "",
+                    *_render_hub_table_rows(inactive_ids, by_id),
+                    "",
+                ]
+            )
+
+        write_text_atomic(topic_dir / f"{topic}.md", "\n".join(lines))
+    return len(topics)
+
+
+def _write_section_hubs(vault_dir: Path, graph_data: Dict[str, Any], by_id: Dict[str, Neuron]) -> int:
+    sec_dir = vault_dir / "00_MOC" / "มาตรา"
+    sec_dir.mkdir(parents=True, exist_ok=True)
+    sections = graph_data["hubs"]["sections"]
+
+    for sec_label, buckets in sections.items():
+        active_ids = buckets["active"]
+        inactive_ids = buckets["inactive"]
+        sec_note = _sec_note_name(sec_label)
+        lines = [
+            "---",
+            f'id: "HUB-SEC-{sec_note}"',
+            'hub_type: "section"',
+            f'section: "{sec_label}"',
+            f"active_count: {len(active_ids)}",
+            f"inactive_count: {len(inactive_ids)}",
+            "tags:",
+            "  - hub/section",
+            "---",
+            "",
+            f"# ⚖️ พ.ร.บ.จัดซื้อจัดจ้างฯ พ.ศ. 2560 — {sec_label}",
+            "",
+            f"กลับไปที่ [[BRAIN_MAP|แผนที่สมอง (BRAIN_MAP)]] | เอกสารที่อ้างถึงมาตรานี้: **{len(active_ids) + len(inactive_ids)}** ฉบับ",
+            "",
+            "## 🟢 เอกสารที่มีผลบังคับใช้",
+            "",
+        ]
+        if active_ids:
+            lines.extend(_render_hub_table_rows(active_ids, by_id))
+        else:
+            lines.append("_ไม่มีเอกสารที่มีผลบังคับใช้ที่อ้างถึงมาตรานี้_")
+        lines.append("")
+
+        if inactive_ids:
+            lines.extend(
+                [
+                    "## 🔴 เอกสารที่ยกเลิกหรือถูกแทนที่แล้ว",
+                    "",
+                    *_render_hub_table_rows(inactive_ids, by_id),
+                    "",
+                ]
+            )
+
+        write_text_atomic(sec_dir / f"{sec_note}.md", "\n".join(lines))
+    return len(sections)
+
+
+def _write_brain_map(vault_dir: Path, graph_data: Dict[str, Any], neurons: List[Neuron], by_id: Dict[str, Neuron]) -> None:
+    meta = graph_data["meta"]
+    sc = meta["status_counts"]
+    topics = graph_data["hubs"]["topics"]
+    sections = graph_data["hubs"]["sections"]
+
+    lines = [
+        "---",
+        'id: "CORTEX-BRAIN-MAP"',
+        'hub_type: "cortex"',
+        f'built_at: "{graph_data["built_at"]}"',
+        f'total_neurons: {meta["total_neurons"]}',
+        "tags:",
+        "  - hub/cortex",
+        "---",
+        "",
+        "# 🧠 BRAIN_MAP — ศูนย์กลางสมองกฎหมายจัดซื้อจัดจ้างภาครัฐ",
+        "",
+        "> ไฟล์นี้คือ **จุดเข้าหลัก (Entry Point)** สำหรับทั้ง AI (Neuro-Link Traversal) และมนุษย์ (Obsidian X-Ray)",
+        "",
+        "## สถานะสมองปัจจุบัน",
+        "",
+        f"- อัปเดตล่าสุด: `{graph_data['built_at']}`",
+        f"- นิวรอนทั้งหมด: **{meta['total_neurons']}** ฉบับ (AI Enriched: **{meta['ai_enriched_count']}**, ไซแนปส์รวม: **{meta['total_synapses']}** เส้น)",
+        f"- 🟢 Active: **{sc.get('active', 0)}** | 🟡 Amended: **{sc.get('amended', 0)}** | 🔴 Superseded: **{sc.get('superseded', 0)}** | 🔴 Cancelled: **{sc.get('cancelled', 0)}**",
+        "- รายงานสุขภาพสมอง: [[BRAIN_HEALTH|🩺 BRAIN_HEALTH]] | ตารางเอกสารยกเลิก: [[CANCELLED_INDEX|🚫 CANCELLED_INDEX]]",
+        "",
+        "## 1. แผนที่หัวข้อ (Topic Hubs — จุดเริ่มต้นค้นหาตามประเด็น)",
+        "",
+        "| หัวข้อ (Topic Hub) | 🟢 ใช้บังคับ | 🔴 ยกเลิก/แทนที่ |",
+        "|---|---:|---:|",
+    ]
+
+    for topic, buckets in topics.items():
+        lines.append(f"| {_wikilink(topic)} | {len(buckets['active'])} | {len(buckets['inactive'])} |")
+
+    lines.extend(
+        [
+            "",
+            "## 2. แผนที่มาตรา พ.ร.บ.จัดซื้อจัดจ้างฯ 2560 (Section Hubs)",
+            "",
+        ]
+    )
+    sec_chips = [
+        f"{_wikilink(_sec_note_name(sec), sec)} ({len(b['active'])})"
+        for sec, b in sections.items()
+    ]
+    lines.append(" · ".join(sec_chips) if sec_chips else "_ยังไม่มีข้อมูลมาตรา_")
+    lines.append("")
+
+    # Amendment & Supersession Chains (Goldmine for AI legal accuracy!)
+    amendments = graph_data["chains"]["amendments"]
+    supersessions = graph_data["chains"]["supersessions"]
+
+    if amendments:
+        lines.extend(["## 3. สายโซ่การแก้ไขเพิ่มเติม (Amendment Chains)", ""])
+        for ch in amendments:
+            base = by_id[ch["base_id"]]
+            amenders = " → ".join(_wikilink(by_id[a["id"]].note_name) for a in ch["amended_by"] if a["id"] in by_id)
+            lines.append(f"- **ฉบับหลัก:** {_wikilink(base.note_name)}  \n  ↳ แก้ไขเพิ่มเติมโดย: {amenders}")
+        lines.append("")
+
+    if supersessions:
+        lines.extend(["## 4. สายโซ่การยกเลิกและแทนที่ (Supersession Chains)", ""])
+        for ch in supersessions:
+            old_n = by_id[ch["old_id"]]
+            replacers = ", ".join(_wikilink(by_id[r["id"]].note_name) for r in ch["replaced_by"] if r["id"] in by_id)
+            lines.append(f"- ~~{_wikilink(old_n.note_name)}~~ → **แทนที่โดย:** {replacers}")
+        lines.append("")
+
+    lines.extend(
+        [
+            "## 5. สารบัญเอกสารที่มีผลบังคับใช้ทั้งหมด (Active & Amended)",
+            "",
+        ]
+    )
+    active_ids = [n.id for n in neurons if n.status in {"active", "amended"}]
+    lines.extend(_render_hub_table_rows(active_ids, by_id))
+    lines.append("")
+
+    write_text_atomic(vault_dir / "00_MOC" / "BRAIN_MAP.md", "\n".join(lines))
+
+
+def _write_cancelled_moc(vault_dir: Path, neurons: List[Neuron], by_id: Dict[str, Neuron]) -> None:
+    inactive = [n for n in neurons if n.status in {"cancelled", "superseded"}]
+    lines = [
+        "---",
+        'id: "HUB-CANCELLED-INDEX"',
+        'hub_type: "cancelled"',
+        f"count: {len(inactive)}",
+        "tags:",
+        "  - hub/cancelled",
+        "---",
+        "",
+        "# 🚫 รายการเอกสารที่ยกเลิกหรือถูกแทนที่ (Cancelled & Superseded)",
+        "",
+        f"กลับไปที่ [[BRAIN_MAP|🧠 แผนที่สมอง (BRAIN_MAP)]] | ทั้งหมด **{len(inactive)}** ฉบับ",
+        "",
+    ]
+    if inactive:
+        lines.extend(_render_hub_table_rows([n.id for n in inactive], by_id))
+    else:
+        lines.append("_ยังไม่มีเอกสารที่ยกเลิกหรือถูกแทนที่_")
+    lines.append("")
+    write_text_atomic(vault_dir / "00_MOC" / "CANCELLED_INDEX.md", "\n".join(lines))
+
+
+def _write_health_report(vault_dir: Path, graph_data: Dict[str, Any], by_id: Dict[str, Neuron]) -> None:
+    meta = graph_data["meta"]
+    health = graph_data["health"]
+    orphans = health["orphan_neurons"]
+    unenriched = health["unenriched_active_neurons"]
+
+    lines = [
+        "---",
+        'id: "SYS-BRAIN-HEALTH"',
+        f'built_at: "{graph_data["built_at"]}"',
+        "---",
+        "",
+        "# 🩺 รายงานสุขภาพสมอง (BRAIN_HEALTH)",
+        "",
+        f"- ตรวจล่าสุด: `{graph_data['built_at']}`",
+        f"- จำนวนนิวรอนทั้งหมด: **{meta['total_neurons']}**",
+        f"- จำนวนไซแนปส์รวม: **{meta['total_synapses']}**",
+        f"- อัตรา AI Enrichment: **{meta['ai_enriched_count']} / {meta['status_counts'].get('active', 0) + meta['status_counts'].get('amended', 0) + meta['status_counts'].get('superseded', 0)}**",
+        f"- โหนดลอย (Orphan Neurons): **{len(orphans)}**",
+        f"- นิวรอนที่ยังไม่ผ่าน AI Enrich: **{len(unenriched)}**",
+        "",
+    ]
+    if orphans:
+        lines.append("## โหนดลอย (Orphan Neurons)")
+        for oid in orphans:
+            if oid in by_id:
+                lines.append(f"- {_wikilink(by_id[oid].note_name)} (`{oid}`)")
+        lines.append("")
+    if unenriched:
+        lines.append("## นิวรอนที่ยังไม่ผ่าน AI Enrich")
+        for uid in unenriched:
+            if uid in by_id:
+                lines.append(f"- {_wikilink(by_id[uid].note_name)} (`{uid}`)")
+        lines.append("")
+
+    write_text_atomic(vault_dir / "99_System" / "BRAIN_HEALTH.md", "\n".join(lines))
+
+
+def write_vault(
+    vault_dir: Path,
+    neurons: List[Neuron],
+    graph_data: Dict[str, Any],
+) -> Dict[str, int]:
+    """Materialize the complete Obsidian Vault and neuro_graph.json."""
+    by_id: Dict[str, Neuron] = {n.id: n for n in neurons}
+
+    # Assign vault paths first so neuro_graph.json records exact relative paths
+    for n in neurons:
+        rel_path = Path("01_เอกสาร") / n.category / f"{n.note_name}.md"
+        n.vault_rel_path = rel_path.as_posix()
+        if n.id in graph_data["nodes"]:
+            graph_data["nodes"][n.id]["vault_path"] = n.vault_rel_path
+
+    # Write Memory Neurons (preserving any user notes in existing files)
+    for n in neurons:
+        target_path = vault_dir / n.vault_rel_path
+        user_notes = _extract_existing_user_notes(target_path)
+        md_content = _render_memory_neuron(n, by_id, user_notes)
+        write_text_atomic(target_path, md_content)
+
+    # Write Cortex & Hub Neurons
+    topic_hub_count = _write_topic_hubs(vault_dir, graph_data, by_id)
+    section_hub_count = _write_section_hubs(vault_dir, graph_data, by_id)
+    _write_brain_map(vault_dir, graph_data, neurons, by_id)
+    _write_cancelled_moc(vault_dir, neurons, by_id)
+    _write_health_report(vault_dir, graph_data, by_id)
+
+    # Write machine-readable Neuro-Link graph JSON
+    write_text_atomic(
+        vault_dir / "99_System" / "neuro_graph.json",
+        json.dumps(graph_data, ensure_ascii=False, indent=2) + "\n",
+    )
+
+    # Initialize Obsidian X-Ray graph color preset ONLY if user hasn't created one yet
+    obs_graph_path = vault_dir / ".obsidian" / "graph.json"
+    if not obs_graph_path.exists():
+        write_text_atomic(
+            obs_graph_path,
+            json.dumps(DEFAULT_OBSIDIAN_GRAPH_CONFIG, ensure_ascii=False, indent=2) + "\n",
+        )
+
+    return {
+        "memory_neurons": len(neurons),
+        "topic_hubs": topic_hub_count,
+        "section_hubs": section_hub_count,
+    }
