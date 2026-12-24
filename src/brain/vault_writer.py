@@ -17,7 +17,7 @@ import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Set
 
 import yaml
 
@@ -189,6 +189,7 @@ def _render_memory_neuron(
     neuron: Neuron,
     by_id: Dict[str, Neuron],
     existing_user_notes: str,
+    materialized_sections: Optional[Set[str]] = None,
 ) -> str:
     tags = [
         f"status/{neuron.status}",
@@ -200,6 +201,12 @@ def _render_memory_neuron(
         tags.append("review/needs-check")
     if neuron.override_applied:
         tags.append("governance/manual-override")
+
+    linked_sections = (
+        [s for s in neuron.cites_sections if s in materialized_sections]
+        if materialized_sections is not None
+        else list(neuron.cites_sections)
+    )
 
     fm: Dict[str, Any] = {
         "id": neuron.id,
@@ -221,7 +228,7 @@ def _render_memory_neuron(
         "needs_review": bool(neuron.stale_warnings),
         "override_applied": neuron.override_applied,
         "topics": [f"[[{t}]]" for t in neuron.topics],
-        "cites_sections": [f"[[{_sec_note_name(s)}|{s}]]" for s in neuron.cites_sections],
+        "cites_sections": [f"[[{_sec_note_name(s)}|{s}]]" for s in linked_sections],
         "amends": [_wikilink(by_id[i].note_name) for i in neuron.amends if i in by_id],
         "amended_by": [_wikilink(by_id[i].note_name) for i in neuron.amended_by if i in by_id],
         "supersedes": [_wikilink(by_id[i].note_name) for i in neuron.supersedes if i in by_id],
@@ -342,9 +349,9 @@ def _render_memory_neuron(
     if neuron.topics:
         t_links = ", ".join(_wikilink(t) for t in neuron.topics)
         lines.append(f"- **หัวข้อ (Topics):** {t_links}")
-    if neuron.cites_sections:
-        s_links = ", ".join(_wikilink(_sec_note_name(s), s) for s in neuron.cites_sections)
-        lines.append(f"- **อาศัยอำนาจ / อ้างถึง พ.ร.บ. 2560:** {s_links}")
+    if linked_sections:
+        s_links = ", ".join(_wikilink(_sec_note_name(s), s) for s in linked_sections)
+        lines.append(f"- **อาศัยอำนาจ / อ้างถึงมาตรา:** {s_links}")
     if neuron.cites_clauses:
         lines.append(f"- **อ้างถึงข้อระเบียบ:** {', '.join(neuron.cites_clauses)}")
     if neuron.cites_circulars:
@@ -1002,10 +1009,13 @@ def write_vault(
             if rel_posix not in expected_doc_paths:
                 existing_md.unlink(missing_ok=True)
 
+    materialized_sections = set((graph_data.get("hubs") or {}).get("sections", {}).keys())
     for n in neurons:
         target_path = vault_dir / n.vault_rel_path
         user_notes = _extract_existing_user_notes(target_path)
-        md_content = _render_memory_neuron(n, by_id, user_notes)
+        md_content = _render_memory_neuron(
+            n, by_id, user_notes, materialized_sections=materialized_sections
+        )
         write_text_atomic(target_path, md_content)
 
     # Write Cortex & Hub Neurons

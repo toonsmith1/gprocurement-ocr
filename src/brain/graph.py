@@ -1301,7 +1301,18 @@ def build_neuro_graph_json(neurons: List[Neuron]) -> Dict[str, Any]:
             return (1, prefix, int(last), 0)
         return (2, sec_label, 9999, 0)
 
-    sorted_sections = {k: section_hubs[k] for k in sorted(section_hubs.keys(), key=_sec_sort_key)}
+    # Keep all พ.ร.บ. 2560 section hubs; for namespaced external laws (e.g. ป.พ.พ. มาตรา ...),
+    # materialize a hub only when >= 2 documents reference that section (keeps 00_MOC/มาตรา/ crisp).
+    filtered_section_hubs = {
+        k: v
+        for k, v in section_hubs.items()
+        if k.startswith("มาตรา ") or (len(v["active"]) + len(v["inactive"]) >= 2)
+    }
+    sorted_sections = {k: filtered_section_hubs[k] for k in sorted(filtered_section_hubs.keys(), key=_sec_sort_key)}
+    mat_sec_set = set(filtered_section_hubs.keys())
+    for nid, payload in nodes_payload.items():
+        if payload.get("doc_type") == "กฎหมายที่เกี่ยวข้อง":
+            payload["cites_sections"] = [s for s in payload["cites_sections"] if s in mat_sec_set]
     sorted_topics = {
         k: topic_hubs[k]
         for k in sorted(topic_hubs.keys(), key=lambda t: (-len(topic_hubs[t]["active"]), t))
