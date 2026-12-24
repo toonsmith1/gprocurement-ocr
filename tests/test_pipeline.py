@@ -97,6 +97,25 @@ class TestCancelledDetection(unittest.TestCase):
                 reason = detect_cancelled(title)
                 self.assertIsNone(reason, f"False positive on active doc: {title} -> {reason}")
 
+    def test_doc_no_column_cancellation(self) -> None:
+        title = "หลักเกณฑ์การคำนวณราคากลางงานก่อสร้างอาคาร"
+        for doc_no in [
+            "ยกเลิก",
+            "ยกเลิกแล้ว",
+            "ถูกยกเลิก",
+            "ยกเลิกโดย ว 481",
+            "(ยกเลิก)",
+            "กค 0405/ว 123 (ยกเลิก)",
+            "Cancelled",
+        ]:
+            with self.subTest(doc_no=doc_no):
+                reason = detect_cancelled(title, doc_no=doc_no)
+                self.assertIsNotNone(reason, f"Expected cancelled for doc_no={doc_no!r}")
+
+        for normal_doc_no in ["", "กค 0405.2/ว 481", "ฉบับที่ 5", "ด่วนที่สุด ที่ กค 0433.2/ว 244"]:
+            with self.subTest(normal_doc_no=normal_doc_no):
+                self.assertIsNone(detect_cancelled(title, doc_no=normal_doc_no))
+
 
 class TestRoutineNoticeExclusion(unittest.TestCase):
     def test_true_positives_debarment_training_and_invitations(self) -> None:

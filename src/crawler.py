@@ -197,6 +197,8 @@ def parse_page_items(
             title=title,
             html_element=inspect_node,
             filename=filename,
+            doc_no=doc_no,
+            topic=topic,
         )
         excluded_reason: Optional[str] = None
         if cancelled_reason is None and (exclude_routine_notices or custom_exclude_keywords):

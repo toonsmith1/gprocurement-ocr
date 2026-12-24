@@ -105,12 +105,40 @@ def _check_text_patterns(text: str, source_label: str = "title") -> Optional[str
     return None
 
 
+# Match explicit cancellation status placed in the first column (เลขที่หนังสือ / สถานะ),
+# e.g., "ยกเลิก", "ยกเลิกแล้ว", "ถูกยกเลิก", "ยกเลิกโดย ว 481", "Cancelled"
+_COLUMN_CANCEL_STATUS_RE = re.compile(
+    r"^(?:[(（\[]\s*)?(?:(?:ถูก)?ยกเลิก(?:\s*(?:แล้ว|ทั้งฉบับ|การใช้งาน|ประกาศ|ระเบียบ|โดย.*|ตาม.*|[(（\[].*))?|cancell?ed(?:\b.*)?)(?:\s*[)）\]])?$",
+    re.IGNORECASE,
+)
+
+
+def _check_column_status(text: str, source_label: str) -> Optional[str]:
+    norm = _normalize_text(text)
+    if not norm:
+        return None
+
+    m = _COLUMN_CANCEL_STATUS_RE.match(norm)
+    if m:
+        return f"Matched cancelled status in {source_label} column: {norm}"
+
+    return _check_text_patterns(norm, source_label=source_label)
+
+
 def detect_cancelled(
     title: str,
     html_element: Optional[Tag] = None,
     filename: str = "",
+    doc_no: str = "",
+    topic: str = "",
 ) -> Optional[str]:
     """Return a non-empty reason string if the document is marked cancelled, else None.
+
+    Checks:
+      1. HTML strikethrough (<s>, <del>, CSS line-through) on the title/row element
+      2. Explicit cancellation status in the first column (doc_no) or topic column
+      3. Bracketed tags / status phrases / trailing markers in title
+      4. Explicit tags / status phrases in filename
 
     Carefully avoids false positives on new active regulations whose title begins
     with or discusses cancellation (e.g., "ยกเลิกประกาศ..." or "การยกเลิกสัญญา...").
@@ -118,6 +146,16 @@ def detect_cancelled(
     html_reason = _check_html_strikethrough(html_element)
     if html_reason:
         return html_reason
+
+    if doc_no:
+        doc_no_reason = _check_column_status(doc_no, source_label="doc_no")
+        if doc_no_reason:
+            return doc_no_reason
+
+    if topic:
+        topic_reason = _check_column_status(topic, source_label="topic")
+        if topic_reason:
+            return topic_reason
 
     title_reason = _check_text_patterns(title, source_label="title")
     if title_reason:
