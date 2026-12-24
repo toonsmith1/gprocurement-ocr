@@ -65,6 +65,11 @@ RELATED_LAW_SPECS: Tuple[Tuple[str, int, re.Pattern[str]], ...] = (
         120,
         re.compile(r"วินัยการเงินการคลังของรัฐ"),
     ),
+    (
+        "พ.ร.บ.วิธีการงบประมาณ",
+        100,
+        re.compile(r"วิธีการงบประมาณ"),
+    ),
 )
 
 _RELATED_CATEGORY_CUES = (
