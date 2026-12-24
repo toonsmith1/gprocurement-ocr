@@ -15,15 +15,56 @@ from typing import Dict, List, Optional, Tuple
 from .models import CONTROLLED_TOPICS, thai_to_arabic_digits
 
 # Regexes run on Arabic-digit-normalized text
-_THAI_SECTION_RE = re.compile(r"มาตรา\s*(\d{1,3})\b")
+_THAI_SECTION_RE = re.compile(r"มาตรา\s*(\d{1,3})\b(?!/\d)")
 _EN_SECTION_RE = re.compile(r"\bSection\s*(\d{1,3})\b", re.IGNORECASE)
+_RELATED_SECTION_NUM_RE = re.compile(r"มาตรา\s*(\d{1,4}(?:/\d{1,2})?)")
 _CLAUSE_RE = re.compile(r"(?:ระเบียบ[^。\n]{0,60}?)?ข้อ\s*(\d{1,3})\b")
 _CIRCULAR_RE = re.compile(
     r"(?:กค\s*[\d./]+\s*/\s*)?ว\s*(\d{1,4})\b"
 )
-_YEAR_BE_RE = re.compile(r"(?:พ\.ศ\.|B\.E\.)\s*(25\d{2}|26\d{2})", re.IGNORECASE)
+_YEAR_BE_RE = re.compile(r"(?:พ\.ศ\.|B\.E\.)\s*(25\d{2}|26\d{2}|24\d{2})", re.IGNORECASE)
 _EDITION_TH_RE = re.compile(r"ฉบับที่\s*(\d{1,2})")
 _EDITION_EN_RE = re.compile(r"\(No\.\s*(\d{1,2})\)", re.IGNORECASE)
+
+# Known external related laws & their isolated section namespaces so sections never
+# collide with พ.ร.บ. จัดซื้อจัดจ้างฯ พ.ศ. 2560 (Sections 1-132).
+# Tuple: (namespace_prefix, max_section_num, title_or_citation_regex)
+RELATED_LAW_SPECS: Tuple[Tuple[str, int, re.Pattern[str]], ...] = (
+    (
+        "ป.พ.พ.",
+        1755,
+        re.compile(r"(?:ประมวลกฎหมายแพ่งและพาณิชย์|ป\.พ\.พ\.|civil and commercial code)", re.IGNORECASE),
+    ),
+    (
+        "พ.ร.บ.วิ.ปกครอง",
+        100,
+        re.compile(r"(?:วิธีปฏิบัติราชการทางปกครอง|วิ\.ปกครอง)"),
+    ),
+    (
+        "พ.ร.บ.ละเมิด",
+        50,
+        re.compile(r"ความรับผิดทางละเมิดของเจ้าหน้าที่"),
+    ),
+    (
+        "พ.ร.บ.ข้อมูลข่าวสาร",
+        60,
+        re.compile(r"ข้อมูลข่าวสารของราชการ"),
+    ),
+    (
+        "พ.ร.บ.วินัยการเงินฯ",
+        100,
+        re.compile(r"วินัยการเงินการคลังของรัฐ"),
+    ),
+)
+
+_RELATED_CATEGORY_CUES = (
+    "กฎหมายที่เกี่ยวข้อง",
+    "กฎหมายข้างเคียง",
+    "related_law",
+    "related-law",
+    "civil_code",
+    "ป.พ.พ",
+)
 
 # Rule-based keyword cues mapped to CONTROLLED_TOPICS
 TOPIC_KEYWORDS: Dict[str, Tuple[str, ...]] = {
@@ -42,13 +83,28 @@ TOPIC_KEYWORDS: Dict[str, Tuple[str, ...]] = {
     "งานจ้างออกแบบและควบคุมงานก่อสร้าง": ("ออกแบบหรือควบคุมงาน", "ควบคุมงานก่อสร้าง", "design or construction work supervision", "อัตราค่าจ้างผู้ให้บริการ"),
     "ราคากลางและงานก่อสร้าง": ("ราคากลาง", "ค่า K", "factor f", "สูตรปรับราคา", "งานก่อสร้าง"),
     "การตรวจรับพัสดุและผู้ตรวจรับ": ("ตรวจรับพัสดุ", "ผู้ตรวจรับ", "supply assessment officer", "acceptance"),
-    "สัญญาและการบริหารสัญญา": ("สัญญา", "ค่าปรับ", "หลักประกันสัญญา", "บอกเลิกสัญญา", "งดหรือลดค่าปรับ"),
+    "สัญญาและการบริหารสัญญา": (
+        "สัญญา",
+        "ค่าปรับ",
+        "เบี้ยปรับ",
+        "หลักประกันสัญญา",
+        "บอกเลิกสัญญา",
+        "เลิกสัญญา",
+        "งดหรือลดค่าปรับ",
+        "เหตุสุดวิสัย",
+        "จ้างทำของ",
+        "ชำรุดบกพร่อง",
+        "โอนสิทธิเรียกร้อง",
+        "ค้ำประกัน",
+        "ผิดนัด",
+        "อายุความ",
+    ),
     "การทิ้งงาน": ("ทิ้งงาน", "ผู้ทิ้งงาน", "เพิกถอนการเป็นผู้ทิ้งงาน"),
     "การอุทธรณ์และร้องเรียน": ("อุทธรณ์", "สิทธิอุทธรณ์", "ร้องเรียน", "appeal"),
     "หน่วยงานของรัฐและขอบเขตบังคับใช้": ("หน่วยงานอื่นเป็นหน่วยงานของรัฐ", "หน่วยงานอื่นที่เป็นหน่วยงานของรัฐ", "other agencies shall be state agencies"),
     "ข้อตกลงคุณธรรมและความโปร่งใส": ("ข้อตกลงคุณธรรม", "ผู้สังเกตการณ์", "ความโปร่งใส", "integrity pact"),
     "การจำหน่ายพัสดุและควบคุมพัสดุ": ("จำหน่ายพัสดุ", "ควบคุมพัสดุ", "ครุภัณฑ์ชำรุด", "ตรวจสอบพัสดุประจำปี"),
-    "การเช่าและการแลกเปลี่ยนพัสดุ": ("การเช่า", "แลกเปลี่ยนพัสดุ"),
+    "การเช่าและการแลกเปลี่ยนพัสดุ": ("การเช่า", "เช่าทรัพย์", "แลกเปลี่ยนพัสดุ", "ซื้อขาย"),
     "ระบบ_e-GP_และวิธีการทางอิเล็กทรอนิกส์": ("e-gp", "ระบบเครือข่ายสารสนเทศ", "อิเล็กทรอนิกส์"),
 }
 
@@ -59,6 +115,7 @@ DOC_TYPE_PREFIX: Dict[str, str] = {
     "ประกาศ": "ANN",
     "หนังสือเวียน": "CIR",
     "คู่มือ": "MAN",
+    "กฎหมายที่เกี่ยวข้อง": "LAW",
     "เอกสารอื่น": "DOC",
 }
 
@@ -72,9 +129,20 @@ def detect_language(title: str, body: str) -> str:
     return "th"
 
 
+def detect_related_law_namespace(title: str, category: str = "") -> Optional[str]:
+    """Return the isolated section namespace prefix (e.g. 'ป.พ.พ.') for a related external law."""
+    combined = unicodedata.normalize("NFC", f"{title or ''} {category or ''}")
+    for prefix, _, pattern in RELATED_LAW_SPECS:
+        if pattern.search(combined):
+            return prefix
+    return None
+
+
 def detect_doc_type(title: str, category: str) -> str:
     t = unicodedata.normalize("NFC", title or "").strip().lower()
     c = unicodedata.normalize("NFC", category or "").strip().lower()
+    if any(cue in c for cue in _RELATED_CATEGORY_CUES):
+        return "กฎหมายที่เกี่ยวข้อง"
     if "เวียน" in c or "circular" in c or re.search(r"กค\s*04\d+", t) or re.search(r"/\s*ว\s*\d+", t):
         return "หนังสือเวียน"
     if "กฎกระทรวง" in t or "ministerial regulation" in t or "ministerial" in c:
@@ -85,6 +153,9 @@ def detect_doc_type(title: str, category: str) -> str:
         return "คู่มือ"
     if t.startswith("ประกาศ") or "announce" in c:
         return "ประกาศ"
+    # External related laws placed outside the related folder (e.g. ป.พ.พ., พ.ร.บ.วิ.ปกครอง)
+    if detect_related_law_namespace(title) is not None and "จัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ" not in t:
+        return "กฎหมายที่เกี่ยวข้อง"
     if t.startswith("พระราชบัญญัติ") or t.startswith("พ.ร.บ.") or "พระราชบัญญัติ" in c or (
         "act on public procurement" in t and "ministerial regulation" not in t
     ):
@@ -125,19 +196,126 @@ def compute_content_hash(title: str, body: str) -> str:
     return h[:16]
 
 
-def extract_sections(text: str) -> List[str]:
-    """Extract cited Act sections (พ.ร.บ. 2560 has Sections 1-132)."""
+def _section_sort_key(sec_num: str) -> Tuple[int, int]:
+    if "/" in sec_num:
+        a, b = sec_num.split("/", 1)
+        return (int(a), int(b))
+    return (int(sec_num), 0)
+
+
+def _extract_related_law_citations(norm_text: str) -> Tuple[List[str], List[Tuple[int, int]]]:
+    """Find explicit citations to external related laws (e.g. 'ป.พ.พ. มาตรา 383 และมาตรา 384').
+
+    Returns (namespaced_section_labels, matched_spans) so matched spans can be masked
+    before extracting พ.ร.บ. 2560 sections, preventing section-number collisions.
+    """
+    found: Dict[str, set[str]] = {}
+    masked_spans: List[Tuple[int, int]] = []
+
+    for prefix, max_num, law_re in RELATED_LAW_SPECS:
+        for m_law in law_re.finditer(norm_text):
+            # Look ahead up to 120 chars (stopping at newline or mention of พ.ร.บ. จัดซื้อจัดจ้าง)
+            tail_start = m_law.end()
+            tail = norm_text[tail_start : tail_start + 120]
+            stop_m = re.search(r"[\n;]|จัดซื้อจัดจ้าง|ระเบียบกระทรวงการคลัง", tail)
+            if stop_m:
+                tail = tail[: stop_m.start()]
+            # Match consecutive "มาตรา X" references tied to this external law
+            sec_matches = list(_RELATED_SECTION_NUM_RE.finditer(tail))
+            if not sec_matches:
+                continue
+            # First section must appear soon after the law name (within 35 chars)
+            if sec_matches[0].start() > 35:
+                continue
+            prev_end = sec_matches[0].start()
+            for sm in sec_matches:
+                # Subsequent chained sections must follow closely (e.g. "และมาตรา 384", "วรรคสอง มาตรา 385")
+                if sm.start() - prev_end > 45:
+                    break
+                sec_str = sm.group(1)
+                base_num = int(sec_str.split("/", 1)[0])
+                if 1 <= base_num <= max_num:
+                    found.setdefault(prefix, set()).add(sec_str)
+                    masked_spans.append((tail_start + sm.start(), tail_start + sm.end()))
+                prev_end = sm.end()
+
+        # Also catch reverse Thai phrasing: "มาตรา 383 แห่งประมวลกฎหมายแพ่งและพาณิชย์" / "มาตรา 8 ของ ป.พ.พ."
+        rev_re = re.compile(
+            r"มาตรา\s*(\d{1,4}(?:/\d{1,2})?)(?:\s*วรรค\S+)?\s*(?:แห่ง|ของ|ตาม)\s*" + law_re.pattern,
+            re.IGNORECASE,
+        )
+        for rm in rev_re.finditer(norm_text):
+            sec_str = rm.group(1)
+            base_num = int(sec_str.split("/", 1)[0])
+            if 1 <= base_num <= max_num:
+                found.setdefault(prefix, set()).add(sec_str)
+                masked_spans.append((rm.start(), rm.end()))
+
+    labels: List[str] = []
+    for prefix, _, _ in RELATED_LAW_SPECS:
+        sec_set = found.get(prefix)
+        if sec_set:
+            for s in sorted(sec_set, key=_section_sort_key):
+                labels.append(f"{prefix} มาตรา {s}")
+    return labels, masked_spans
+
+
+def extract_sections(
+    text: str,
+    *,
+    doc_type: str = "",
+    title: str = "",
+    category: str = "",
+) -> List[str]:
+    """Extract cited statutory sections with strict namespace isolation.
+
+    - For external related laws (`doc_type == 'กฎหมายที่เกี่ยวข้อง'`), every section is
+      namespaced (e.g. `ป.พ.พ. มาตรา 383`, `ป.พ.พ. มาตรา 193/30`) so it NEVER collides
+      with พ.ร.บ. จัดซื้อจัดจ้างฯ พ.ศ. 2560 sections (`มาตรา 1` - `มาตรา 132`).
+    - For procurement documents, extracts พ.ร.บ. 2560 sections (`มาตรา 1`-`132`) AND
+      any explicit external related-law citations (`ป.พ.พ. มาตรา ...`) without double-counting.
+    """
     norm = thai_to_arabic_digits(text or "")
+
+    if doc_type == "กฎหมายที่เกี่ยวข้อง":
+        ns = detect_related_law_namespace(title, category) or "กฎหมายที่เกี่ยวข้อง"
+        max_num = 1755
+        for prefix, limit_n, _ in RELATED_LAW_SPECS:
+            if prefix == ns:
+                max_num = limit_n
+                break
+        sec_set: set[str] = set()
+        for m in _RELATED_SECTION_NUM_RE.finditer(norm):
+            sec_str = m.group(1)
+            base_num = int(sec_str.split("/", 1)[0])
+            if 1 <= base_num <= max_num:
+                sec_set.add(sec_str)
+        return [f"{ns} มาตรา {s}" for s in sorted(sec_set, key=_section_sort_key)]
+
+    related_labels, masked_spans = _extract_related_law_citations(norm)
+
+    # Mask related-law section spans so e.g. "ตาม ป.พ.พ. มาตรา 8" is NOT misread as พ.ร.บ. มาตรา 8
+    if masked_spans:
+        chars = list(norm)
+        for start, end in masked_spans:
+            for idx in range(max(0, start), min(len(chars), end)):
+                chars[idx] = " "
+        proc_norm = "".join(chars)
+    else:
+        proc_norm = norm
+
     nums: set[int] = set()
-    for m in _THAI_SECTION_RE.finditer(norm):
+    for m in _THAI_SECTION_RE.finditer(proc_norm):
         n = int(m.group(1))
         if 1 <= n <= 132:
             nums.add(n)
-    for m in _EN_SECTION_RE.finditer(norm):
+    for m in _EN_SECTION_RE.finditer(proc_norm):
         n = int(m.group(1))
         if 1 <= n <= 132:
             nums.add(n)
-    return [f"มาตรา {n}" for n in sorted(nums)]
+
+    procurement_labels = [f"มาตรา {n}" for n in sorted(nums)]
+    return procurement_labels + related_labels
 
 
 def extract_clauses(text: str, doc_type: str) -> List[str]:

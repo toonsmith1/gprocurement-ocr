@@ -158,7 +158,7 @@ class Neuron:
     note_name: str           # Obsidian wikilink name (unique, without .md)
     title: str
     category: str
-    doc_type: str            # พ.ร.บ. | กฎกระทรวง | ระเบียบ | ประกาศ | หนังสือเวียน | คู่มือ | เอกสารอื่น
+    doc_type: str            # พ.ร.บ. | กฎกระทรวง | ระเบียบ | ประกาศ | หนังสือเวียน | คู่มือ | กฎหมายที่เกี่ยวข้อง | เอกสารอื่น
     lang: str                # th | en
     status: str              # active | amended | superseded | cancelled
     doc_no: str
@@ -174,7 +174,7 @@ class Neuron:
     cancelled_reason: str = ""
 
     # Layer 1 (deterministic regex extraction)
-    cites_sections: List[str] = field(default_factory=list)   # e.g. ["มาตรา 5", "มาตรา 56"]
+    cites_sections: List[str] = field(default_factory=list)   # e.g. ["มาตรา 56", "ป.พ.พ. มาตรา 383"]
     cites_clauses: List[str] = field(default_factory=list)    # e.g. ["ข้อ 21", "ข้อ 79"]
     cites_circulars: List[str] = field(default_factory=list)  # e.g. ["ว 452"]
 

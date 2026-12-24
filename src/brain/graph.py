@@ -169,7 +169,7 @@ def load_neurons_from_project(config: BrainConfig) -> List[Neuron]:
             note_name = _unique_note_name(title, uuid)
 
             full_text = f"{title}\n{body}"
-            sections = extract_sections(full_text)
+            sections = extract_sections(full_text, doc_type=doc_type, title=title, category=category)
             clauses = extract_clauses(full_text, doc_type)
             circulars = extract_circular_refs(full_text, own_doc_no=doc_no)
             topics = extract_rule_topics(title, body)
@@ -600,13 +600,54 @@ def discover_deterministic_synapses(neurons: List[Neuron]) -> Dict[str, int]:
             if _add_unique(src.related, peer_id):
                 counts["sibling_clause_links"] += 1
 
+    # 5. External Related Law Cross-Citations (e.g., กวจ. circulars citing ป.พ.พ. มาตรา 383 -> ป.พ.พ. neuron)
+    from .extractor import RELATED_LAW_SPECS, detect_related_law_namespace
+
+    counts["related_law_links"] = 0
+    related_law_neurons = [
+        n
+        for n in neurons
+        if n.doc_type == "กฎหมายที่เกี่ยวข้อง" and n.status in {"active", "amended"}
+    ]
+    if related_law_neurons:
+        rel_sec_index: Dict[str, List[str]] = defaultdict(list)
+        rel_ns_map: Dict[str, List[Neuron]] = defaultdict(list)
+        for rn in related_law_neurons:
+            for sec in rn.cites_sections:
+                rel_sec_index[sec].append(rn.id)
+            ns = detect_related_law_namespace(rn.title, rn.category)
+            if ns:
+                rel_ns_map[ns].append(rn)
+
+        for src in neurons:
+            if src.doc_type == "กฎหมายที่เกี่ยวข้อง" or src.status in {"cancelled", "superseded"}:
+                continue
+            matched_rel_ids: Set[str] = set()
+            # 5a. Direct namespaced section match (highest precision: e.g. "ป.พ.พ. มาตรา 383")
+            for sec in src.cites_sections:
+                for rn_id in rel_sec_index.get(sec, ()):
+                    matched_rel_ids.add(rn_id)
+            # 5b. Fallback: explicit mention of the external law in body + shared topic
+            if not matched_rel_ids and src.body_markdown:
+                body_sample = f"{src.title}\n{src.body_markdown[:12000]}"
+                for prefix, _, law_re in RELATED_LAW_SPECS:
+                    if prefix not in rel_ns_map or not law_re.search(body_sample):
+                        continue
+                    for rn in rel_ns_map[prefix]:
+                        if _shares_topic(src, rn):
+                            matched_rel_ids.add(rn.id)
+            for rn_id in sorted(matched_rel_ids):
+                if _add_unique(src.related, rn_id):
+                    counts["related_law_links"] += 1
+
     logger.info(
-        "Discovered deterministic synapses: family_amends=%d, circular_citations=%d, circular_repeals=%d, core_law_anchors=%d, sibling_clause_links=%d",
+        "Discovered deterministic synapses: family_amends=%d, circular_citations=%d, circular_repeals=%d, core_law_anchors=%d, sibling_clause_links=%d, related_law_links=%d",
         counts["family_amends"],
         counts["circular_citations"],
         counts["circular_repeals"],
         counts["core_law_anchors"],
         counts["sibling_clause_links"],
+        counts["related_law_links"],
     )
     return counts
 
@@ -1245,10 +1286,20 @@ def build_neuro_graph_json(neurons: List[Neuron]) -> Dict[str, Any]:
             "ai_model": n.ai_model,
         }
 
-    # Sort sections numerically (มาตรา 5 before มาตรา 56)
-    def _sec_sort_key(sec_label: str) -> int:
+    # Sort sections: พ.ร.บ. 2560 sections numerically first, then namespaced external laws
+    def _sec_sort_key(sec_label: str) -> Tuple[int, str, int, int]:
         parts = sec_label.split()
-        return int(parts[-1]) if parts and parts[-1].isdigit() else 9999
+        if len(parts) == 2 and parts[0] == "มาตรา" and parts[1].isdigit():
+            return (0, "", int(parts[1]), 0)
+        prefix = parts[0] if parts else sec_label
+        last = parts[-1] if parts else ""
+        if "/" in last:
+            a, b = last.split("/", 1)
+            if a.isdigit() and b.isdigit():
+                return (1, prefix, int(a), int(b))
+        if last.isdigit():
+            return (1, prefix, int(last), 0)
+        return (2, sec_label, 9999, 0)
 
     sorted_sections = {k: section_hubs[k] for k in sorted(section_hubs.keys(), key=_sec_sort_key)}
     sorted_topics = {

@@ -46,6 +46,7 @@ DEFAULT_OBSIDIAN_GRAPH_CONFIG: Dict[str, Any] = {
         {"query": "path:00_MOC", "color": {"a": 1, "rgb": 2450155}},
         {"query": "tag:#review/needs-check", "color": {"a": 1, "rgb": 16347926}},
         {"query": "tag:#status/superseded OR tag:#status/cancelled", "color": {"a": 1, "rgb": 14431557}},
+        {"query": "tag:#type/กฎหมายที่เกี่ยวข้อง", "color": {"a": 1, "rgb": 440020}},
         {"query": "tag:#status/amended", "color": {"a": 1, "rgb": 14329120}},
         {"query": "tag:#status/active", "color": {"a": 1, "rgb": 1482068}},
         {"query": "path:99_System/Daily_Digest", "color": {"a": 1, "rgb": 9646826}},
@@ -176,8 +177,8 @@ def _wikilink(note_name: str, alias: str = "") -> str:
 
 
 def _sec_note_name(section_label: str) -> str:
-    # "มาตรา 56" -> "มาตรา_56"
-    return section_label.replace(" ", "_")
+    # "มาตรา 56" -> "มาตรา_56", "ป.พ.พ. มาตรา 193/30" -> "ป.พ.พ._มาตรา_193-30"
+    return section_label.replace("/", "-").replace(" ", "_")
 
 
 def _escape_md_cell(text: str) -> str:
@@ -659,12 +660,28 @@ def _write_brain_map(vault_dir: Path, graph_data: Dict[str, Any], neurons: List[
         lines.append("_ยังไม่มีกฎหมายหลัก_")
     lines.append("")
 
+    # External Related Laws (e.g. ป.พ.พ., พ.ร.บ.วิ.ปกครอง)
+    related_law_ids = [
+        n.id
+        for n in neurons
+        if n.status in {"active", "amended"} and n.doc_type == "กฎหมายที่เกี่ยวข้อง"
+    ]
+    if related_law_ids:
+        lines.extend(
+            [
+                f"## 6.5 กฎหมายที่เกี่ยวข้อง (ป.พ.พ. / กฎหมายข้างเคียง — {len(related_law_ids)} ฉบับ)",
+                "",
+                *_render_hub_table_rows(related_law_ids, by_id),
+                "",
+            ]
+        )
+
     # Latest 15 Circulars / Announcements / Manuals (full lists live in Topic/Year Hubs)
     other_active = [
         n.id
         for n in neurons
         if n.status in {"active", "amended"}
-        and n.doc_type not in {"พ.ร.บ.", "ระเบียบ", "กฎกระทรวง"}
+        and n.doc_type not in {"พ.ร.บ.", "ระเบียบ", "กฎกระทรวง", "กฎหมายที่เกี่ยวข้อง"}
     ]
     if other_active:
         shown = other_active[:15]

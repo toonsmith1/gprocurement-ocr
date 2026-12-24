@@ -536,6 +536,74 @@ class TestLegalLifecycleMechanisms(unittest.TestCase):
         self.assertIn("CIR-2561-00000012", cir_b.related)
         self.assertIn("REG-2560-00000010", cir_a.related)
 
+    def test_related_external_law_namespace_and_cross_citations(self) -> None:
+        from src.brain.extractor import make_neuron_id
+        from src.brain.graph import discover_deterministic_synapses
+        from src.brain.vault_writer import _sec_note_name
+
+        # 1. Related external law detection & isolated section namespace (zero collision with พ.ร.บ. 2560)
+        ccc_title = "ประมวลกฎหมายแพ่งและพาณิชย์ - หนี้ เบี้ยปรับ และอายุความ (บรรพ 1-2)"
+        ccc_type = detect_doc_type(ccc_title, "กฎหมายที่เกี่ยวข้อง")
+        self.assertEqual(ccc_type, "กฎหมายที่เกี่ยวข้อง")
+        self.assertEqual(make_neuron_id(ccc_type, 2468, "ccc00001-0000-0000-0000-000000000001"), "LAW-2468-ccc00001")
+
+        ccc_body = "มาตรา 8 เหตุสุดวิสัย มาตรา 56 บุคคลไร้ความสามารถ มาตรา 193/30 อายุความสิบปี มาตรา 383 เบี้ยปรับสูงเกินส่วน"
+        ccc_secs = extract_sections(ccc_body, doc_type=ccc_type, title=ccc_title, category="กฎหมายที่เกี่ยวข้อง")
+        self.assertIn("ป.พ.พ. มาตรา 8", ccc_secs)
+        self.assertIn("ป.พ.พ. มาตรา 56", ccc_secs)
+        self.assertIn("ป.พ.พ. มาตรา 193/30", ccc_secs)
+        self.assertIn("ป.พ.พ. มาตรา 383", ccc_secs)
+        # MUST NOT collide with พ.ร.บ. 2560 section labels
+        self.assertNotIn("มาตรา 56", ccc_secs)
+        self.assertNotIn("มาตรา 8", ccc_secs)
+        # Slash section filename must be filesystem-safe
+        self.assertEqual(_sec_note_name("ป.พ.พ. มาตรา 193/30"), "ป.พ.พ._มาตรา_193-30")
+
+        # 2. Procurement circular citing BOTH พ.ร.บ. 2560 and ป.พ.พ. extracts both cleanly without cross-pollution
+        cir_body = (
+            "ตามมาตรา 56 แห่งพระราชบัญญัติการจัดซื้อจัดจ้างฯ พ.ศ. 2560 และแนวทางการพิจารณางดหรือลดค่าปรับ "
+            "ตามประมวลกฎหมายแพ่งและพาณิชย์ มาตรา 8 และมาตรา 383 รวมถึงมาตรา 193/30 แห่ง ป.พ.พ."
+        )
+        cir_secs = extract_sections(cir_body, doc_type="หนังสือเวียน", title="ซ้อมความเข้าใจเรื่องค่าปรับ")
+        self.assertIn("มาตรา 56", cir_secs)
+        self.assertNotIn("มาตรา 8", cir_secs)  # Masked because it belongs to ป.พ.พ.
+        self.assertIn("ป.พ.พ. มาตรา 8", cir_secs)
+        self.assertIn("ป.พ.พ. มาตรา 383", cir_secs)
+        self.assertIn("ป.พ.พ. มาตรา 193/30", cir_secs)
+
+        # 3. Cross-citation synapse discovery connects circular directly to matching ป.พ.พ. neuron
+        ccc_neuron = Neuron(
+            id="LAW-2468-ccc00001", uuid="ccc00001-0000-0000-0000-000000000001",
+            note_name=ccc_title, title=ccc_title,
+            category="กฎหมายที่เกี่ยวข้อง", doc_type="กฎหมายที่เกี่ยวข้อง", lang="th", status="active",
+            doc_no="", doc_date="", year_be=2468, edition=None,
+            source_url="", source_filename="", source_md_path="ccc.md", pages=10,
+            content_hash="ccc1", body_markdown=ccc_body,
+            cites_sections=ccc_secs, topics=["สัญญาและการบริหารสัญญา"],
+        )
+        cir_neuron = Neuron(
+            id="CIR-2568-c0000099", uuid="c0000099-0000-0000-0000-000000000002",
+            note_name="ว 999 ซ้อมความเข้าใจเรื่องค่าปรับ", title="ซ้อมความเข้าใจเรื่องค่าปรับ",
+            category="เวียน_กวจ", doc_type="หนังสือเวียน", lang="th", status="active",
+            doc_no="ว 999", doc_date="2025-06-01", year_be=2568, edition=None,
+            source_url="", source_filename="", source_md_path="cir999.md", pages=3,
+            content_hash="cir999", body_markdown=cir_body,
+            cites_sections=cir_secs, topics=["สัญญาและการบริหารสัญญา"],
+        )
+        neurons = [ccc_neuron, cir_neuron]
+        counts = discover_deterministic_synapses(neurons)
+        resolve_bidirectional_synapses(neurons)
+        self.assertGreaterEqual(counts["related_law_links"], 1)
+        self.assertIn("LAW-2468-ccc00001", cir_neuron.related)
+        self.assertIn("CIR-2568-c0000099", ccc_neuron.related)
+
+        # 4. Graph JSON sorts พ.ร.บ. 2560 sections first and namespaced related-law sections cleanly after
+        graph_data = build_neuro_graph_json(neurons)
+        sec_keys = list(graph_data["hubs"]["sections"].keys())
+        self.assertEqual(sec_keys[0], "มาตรา 56")
+        self.assertIn("ป.พ.พ. มาตรา 193/30", sec_keys)
+        self.assertIn("ป.พ.พ. มาตรา 383", sec_keys)
+
 
 if __name__ == "__main__":
     unittest.main()

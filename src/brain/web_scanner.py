@@ -334,6 +334,7 @@ table.catalog tr:hover { background: var(--card); cursor: pointer; }
       <div class="legend">
         <span><i class="dot" style="background:var(--blue);box-shadow:0 0 6px var(--blue)"></i> Topic Hub</span>
         <span><i class="dot" style="background:var(--green);box-shadow:0 0 6px var(--green)"></i> Active</span>
+        <span><i class="dot" style="background:#06b6d4;box-shadow:0 0 6px #06b6d4"></i> กฎหมายที่เกี่ยวข้อง</span>
         <span><i class="dot" style="background:var(--amber);box-shadow:0 0 6px var(--amber)"></i> Amended</span>
         <span><i class="dot" style="background:var(--orange);box-shadow:0 0 6px var(--orange)"></i> Needs Review</span>
         <span><i class="dot" style="background:var(--red);box-shadow:0 0 6px var(--red)"></i> Cancelled/Superseded</span>
@@ -506,6 +507,7 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
     if (d._isHub) return "#3b82f6";
     if (d.status === "cancelled" || d.status === "superseded") return "#ef4444";
     if ((d.stale_warnings || []).length > 0) return "#f97316";
+    if (d.doc_type === "กฎหมายที่เกี่ยวข้อง") return "#06b6d4";
     if (d.status === "amended") return "#eab308";
     return "#22c55e";
   }
@@ -585,7 +587,7 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
         y: by + cosT * spread,
         z: bz + Math.sin(phi) * sinT * spread,
         vx: 0, vy: 0, vz: 0,
-        radius: d.doc_type === "พ.ร.บ." ? 15 : (d.doc_type === "ระเบียบ" || d.doc_type === "กฎกระทรวง" ? 9.5 : 6.5),
+        radius: d.doc_type === "พ.ร.บ." ? 15 : (d.doc_type === "กฎหมายที่เกี่ยวข้อง" ? 10.5 : (d.doc_type === "ระเบียบ" || d.doc_type === "กฎกระทรวง" ? 9.5 : 6.5)),
         degree: 0,
         _p: { sx: 0, sy: 0, z: 0, s: 1 },
       };
@@ -1313,7 +1315,7 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
       <div class="sec-title">ความเชื่อมโยง (Neuro Synapses)</div>
       <div style="font-size:12px;line-height:1.8;">
         <div><b>หัวข้อ:</b> ${(d.topics || []).map(t => `<span class="link-chip" data-jump="HUB::${escapeHtml(t)}">🔵 ${escapeHtml(t)}</span>`).join("") || "-"}</div>
-        <div><b>อ้างถึง พ.ร.บ. 2560:</b> ${(d.cites_sections || []).slice(0, 14).map(s => `<span class="chip">${escapeHtml(s)}</span>`).join(" ") || "-"}</div>
+        <div><b>อ้างถึงมาตรา:</b> ${(d.cites_sections || []).slice(0, 14).map(s => `<span class="chip">${escapeHtml(s)}</span>`).join(" ") || "-"}</div>
         ${(d.amends || []).length ? `<div><b>แก้ไขเพิ่มเติมฉบับเดิม:</b> ${linkChips(d.amends)}</div>` : ""}
         ${(d.amended_by || []).length ? `<div><b>ถูกแก้ไขโดย:</b> ${linkChips(d.amended_by)}</div>` : ""}
         ${(d.supersedes || []).length ? `<div><b>ยกเลิก/แทนที่:</b> ${linkChips(d.supersedes)}</div>` : ""}
