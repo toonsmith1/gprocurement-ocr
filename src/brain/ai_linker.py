@@ -318,8 +318,8 @@ class AiLegalLinker:
         failed = 0
 
         for neuron in neurons:
-            # Cancelled stubs have no OCR body; keep them lightweight & free
-            if neuron.status == "cancelled" or not neuron.body_markdown.strip():
+            # Cancelled stubs and custom analytical guides have no OCR body or have manual analysis; keep them lightweight & free ($0.00)
+            if neuron.status == "cancelled" or neuron.doc_type == "บทวิเคราะห์และคู่มือ" or not neuron.body_markdown.strip():
                 if not neuron.summary_1line:
                     neuron.summary_1line = f"เอกสารถูกยกเลิกแล้ว ({neuron.cancelled_reason or 'ยกเลิก'})"
                 continue

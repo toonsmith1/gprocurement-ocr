@@ -333,6 +333,7 @@ table.catalog tr:hover { background: var(--card); cursor: pointer; }
 
       <div class="legend">
         <span><i class="dot" style="background:var(--blue);box-shadow:0 0 6px var(--blue)"></i> Topic Hub</span>
+        <span><i class="dot" style="background:var(--purple);box-shadow:0 0 6px var(--purple)"></i> บทวิเคราะห์และคู่มือ</span>
         <span><i class="dot" style="background:var(--green);box-shadow:0 0 6px var(--green)"></i> Active</span>
         <span><i class="dot" style="background:#06b6d4;box-shadow:0 0 6px #06b6d4"></i> กฎหมายที่เกี่ยวข้อง</span>
         <span><i class="dot" style="background:var(--amber);box-shadow:0 0 6px var(--amber)"></i> Amended</span>
@@ -505,6 +506,7 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
 
   function docColor(d) {
     if (d._isHub) return "#3b82f6";
+    if (d.doc_type === "บทวิเคราะห์และคู่มือ") return "#a855f7";
     if (d.status === "cancelled" || d.status === "superseded") return "#ef4444";
     if ((d.stale_warnings || []).length > 0) return "#f97316";
     if (d.doc_type === "กฎหมายที่เกี่ยวข้อง") return "#06b6d4";
@@ -587,7 +589,7 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
         y: by + cosT * spread,
         z: bz + Math.sin(phi) * sinT * spread,
         vx: 0, vy: 0, vz: 0,
-        radius: d.doc_type === "พ.ร.บ." ? 15 : (d.doc_type === "กฎหมายที่เกี่ยวข้อง" ? 10.5 : (d.doc_type === "ระเบียบ" || d.doc_type === "กฎกระทรวง" ? 9.5 : 6.5)),
+        radius: d.doc_type === "พ.ร.บ." ? 15 : (d.doc_type === "บทวิเคราะห์และคู่มือ" ? 13 : (d.doc_type === "กฎหมายที่เกี่ยวข้อง" ? 10.5 : (d.doc_type === "ระเบียบ" || d.doc_type === "กฎกระทรวง" ? 9.5 : 6.5))),
         degree: 0,
         _p: { sx: 0, sy: 0, z: 0, s: 1 },
       };

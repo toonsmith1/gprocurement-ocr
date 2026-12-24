@@ -394,9 +394,12 @@ def _render_memory_neuron(
         lines.append("_พื้นที่สำหรับจดบันทึกส่วนตัวใน Obsidian (สคริปต์ build_brain.py จะไม่เขียนทับส่วนนี้)_")
     lines.extend(["", USER_NOTES_END_MARKER, ""])
 
-    # Full OCR body (preserved even for retroactively cancelled docs for historical audits)
+    # Full body markdown (custom analytical guide or Typhoon OCR text)
     if neuron.body_markdown.strip():
-        lines.extend(["## เนื้อหาฉบับเต็ม (จาก Typhoon OCR)", "", neuron.body_markdown.strip(), ""])
+        if neuron.doc_type == "บทวิเคราะห์และคู่มือ":
+            lines.extend(["## 📖 เนื้อหาบทวิเคราะห์และคู่มือฉบับเต็ม", "", neuron.body_markdown.strip(), ""])
+        else:
+            lines.extend(["## เนื้อหาฉบับเต็ม (จาก Typhoon OCR)", "", neuron.body_markdown.strip(), ""])
 
     return "\n".join(lines)
 
@@ -683,20 +686,38 @@ def _write_brain_map(vault_dir: Path, graph_data: Dict[str, Any], neurons: List[
             ]
         )
 
-    # Latest 15 Circulars / Announcements / Manuals (full lists live in Topic/Year Hubs)
+    # Latest 15 Circulars / Announcements / Other (full lists live in Topic/Year Hubs)
     other_active = [
         n.id
         for n in neurons
         if n.status in {"active", "amended"}
-        and n.doc_type not in {"พ.ร.บ.", "ระเบียบ", "กฎกระทรวง", "กฎหมายที่เกี่ยวข้อง"}
+        and n.doc_type not in {"พ.ร.บ.", "ระเบียบ", "กฎกระทรวง", "กฎหมายที่เกี่ยวข้อง", "บทวิเคราะห์และคู่มือ"}
     ]
     if other_active:
         shown = other_active[:15]
         lines.extend(
             [
-                f"## 7. หนังสือเวียน / ประกาศ / คู่มือล่าสุด (แสดง {len(shown)} จาก {len(other_active)} ฉบับ — ดูทั้งหมดในฮับหัวข้อหรือรายปี)",
+                f"## 7. หนังสือเวียน / ประกาศ / เอกสารอื่นล่าสุด (แสดง {len(shown)} จาก {len(other_active)} ฉบับ — ดูทั้งหมดในฮับหัวข้อหรือรายปี)",
                 "",
                 *_render_hub_table_rows(shown, by_id),
+                "",
+            ]
+        )
+
+    # 8. Practical Guides & Analytical Briefs
+    guide_ids = [
+        n.id
+        for n in neurons
+        if n.status in {"active", "amended"} and n.doc_type == "บทวิเคราะห์และคู่มือ"
+    ]
+    if guide_ids:
+        lines.extend(
+            [
+                f"## 8. คู่มือและบทวิเคราะห์เชิงปฏิบัติการ (Practical Guides & Analysis — {len(guide_ids)} เรื่อง)",
+                "",
+                "> 💡 **คู่มือและบทวิเคราะห์เชิงลึก:** สรุปสาระสำคัญ เชื่อมโยงแนวทางปฏิบัติ กฎกระทรวง และหนังสือเวียนที่เกี่ยวข้อง พร้อมข้อสังเกตและเช็กลิสต์สำหรับเจ้าหน้าที่",
+                "",
+                *_render_hub_table_rows(guide_ids, by_id),
                 "",
             ]
         )
@@ -995,7 +1016,10 @@ def write_vault(
 
     # Assign vault paths first so neuro_graph.json records exact relative paths
     for n in neurons:
-        rel_path = Path("01_เอกสาร") / n.category / f"{n.note_name}.md"
+        if n.doc_type == "บทวิเคราะห์และคู่มือ":
+            rel_path = Path("02_บทวิเคราะห์และคู่มือ") / f"{n.note_name}.md"
+        else:
+            rel_path = Path("01_เอกสาร") / n.category / f"{n.note_name}.md"
         n.vault_rel_path = rel_path.as_posix()
         if n.id in graph_data["nodes"]:
             graph_data["nodes"][n.id]["vault_path"] = n.vault_rel_path
@@ -1005,6 +1029,12 @@ def write_vault(
     docs_root = vault_dir / "01_เอกสาร"
     if docs_root.exists():
         for existing_md in docs_root.rglob("*.md"):
+            rel_posix = existing_md.relative_to(vault_dir).as_posix()
+            if rel_posix not in expected_doc_paths:
+                existing_md.unlink(missing_ok=True)
+    guides_root = vault_dir / "02_บทวิเคราะห์และคู่มือ"
+    if guides_root.exists():
+        for existing_md in guides_root.rglob("*.md"):
             rel_posix = existing_md.relative_to(vault_dir).as_posix()
             if rel_posix not in expected_doc_paths:
                 existing_md.unlink(missing_ok=True)

@@ -290,6 +290,110 @@ def load_neurons_from_project(config: BrainConfig) -> List[Neuron]:
         neurons.append(stub)
         by_uuid[uuid] = stub
 
+    # 3. Load custom guides & analytical briefs under guides/*.md
+    guides_dir = config.project_root / "guides"
+    if guides_dir.exists():
+        for md_path in sorted(guides_dir.glob("*.md")):
+            raw = md_path.read_text(encoding="utf-8")
+            meta, body = parse_markdown_frontmatter(raw)
+            if not meta and not body.strip():
+                continue
+
+            g_id = str(meta.get("id") or f"GUIDE-{md_path.stem}").strip()
+            uuid = str(meta.get("uuid") or g_id).strip().lower()
+            if uuid in by_uuid:
+                continue
+
+            title = str(meta.get("title") or md_path.stem).strip()
+            category = str(meta.get("category") or "02_บทวิเคราะห์และคู่มือ").strip()
+            doc_type = str(meta.get("doc_type") or "บทวิเคราะห์และคู่มือ").strip()
+            lang = str(meta.get("lang") or "th").strip()
+            status = str(meta.get("status") or "active").strip()
+            doc_no = str(meta.get("doc_no") or "").strip()
+            doc_date = str(meta.get("doc_date") or meta.get("created_at") or "").strip()
+            year_be = int(meta["year_be"]) if meta.get("year_be") else extract_year_be(title, doc_date, body)
+            edition = int(meta["edition"]) if meta.get("edition") else None
+            source_url = str(meta.get("source_url") or "").strip()
+            source_filename = md_path.name
+            note_name = md_path.stem
+            summary_1line = str(meta.get("summary_1line") or "").strip()
+
+            try:
+                rel_src = str(md_path.relative_to(config.project_root))
+            except ValueError:
+                rel_src = str(md_path)
+
+            raw_topics = meta.get("topics") or []
+            if isinstance(raw_topics, str):
+                raw_topics = [raw_topics]
+            topics: List[str] = []
+            for t in raw_topics:
+                clean_t = str(t).strip().strip("[]").strip()
+                if clean_t:
+                    topics.append(clean_t)
+            if not topics:
+                topics = extract_rule_topics(title, body)
+
+            raw_sections = meta.get("cites_sections") or []
+            if isinstance(raw_sections, str):
+                raw_sections = [raw_sections]
+            sections: List[str] = []
+            for s in raw_sections:
+                clean_s = str(s).strip().strip("[]").replace("_", " ").strip()
+                if clean_s:
+                    sections.append(clean_s)
+            if not sections:
+                sections = extract_sections(f"{title}\n{body}", doc_type=doc_type, title=title, category=category)
+
+            raw_related = meta.get("related") or meta.get("related_laws") or []
+            if isinstance(raw_related, str):
+                raw_related = [raw_related]
+            resolved_related: List[str] = []
+            for r in raw_related:
+                clean_r = str(r).strip().strip("[]").strip()
+                m_hash = re.search(r"\[([0-9a-f]{6})\]", str(r).lower())
+                found_id = None
+                if m_hash:
+                    h = m_hash.group(1)
+                    for cand in neurons:
+                        if cand.uuid.replace("-", "").startswith(h):
+                            found_id = cand.id
+                            break
+                if not found_id:
+                    for cand in neurons:
+                        if cand.id == clean_r or cand.uuid == clean_r.lower() or cand.note_name == clean_r:
+                            found_id = cand.id
+                            break
+                if found_id and found_id not in resolved_related:
+                    resolved_related.append(found_id)
+
+            g_neuron = Neuron(
+                id=g_id,
+                uuid=uuid,
+                note_name=note_name,
+                title=title,
+                category=category,
+                doc_type=doc_type,
+                lang=lang,
+                status=status,
+                doc_no=doc_no,
+                doc_date=doc_date,
+                year_be=year_be,
+                edition=edition,
+                source_url=source_url,
+                source_filename=source_filename,
+                source_md_path=rel_src,
+                pages=1,
+                content_hash=compute_content_hash(title, body),
+                body_markdown=body,
+                summary_1line=summary_1line,
+                topics=topics,
+                cites_sections=sections,
+                related=resolved_related,
+            )
+            neurons.append(g_neuron)
+            by_uuid[uuid] = g_neuron
+
     # Sort deterministically: active first, Thai before English, newest year first
     neurons.sort(
         key=lambda n: (
