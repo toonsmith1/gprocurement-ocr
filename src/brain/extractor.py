@@ -288,7 +288,13 @@ def extract_sections(
     norm = thai_to_arabic_digits(text or "")
 
     if doc_type == "กฎหมายที่เกี่ยวข้อง":
-        ns = detect_related_law_namespace(title, category) or "กฎหมายที่เกี่ยวข้อง"
+        ns = detect_related_law_namespace(title, category)
+        if ns is None:
+            # Sub-regulations inside กฎหมายที่เกี่ยวข้อง (e.g. ระเบียบการเบิกเงิน 2562,
+            # ระเบียบค่าใช้จ่ายในการฝึกอบรม 2549) use ข้อ rather than defining มาตรา;
+            # extract only explicit citations to known external statutes.
+            rel_labels, _ = _extract_related_law_citations(norm)
+            return rel_labels
         max_num = 1755
         for prefix, limit_n, _ in RELATED_LAW_SPECS:
             if prefix == ns:
