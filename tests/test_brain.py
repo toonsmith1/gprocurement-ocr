@@ -604,6 +604,53 @@ class TestLegalLifecycleMechanisms(unittest.TestCase):
         self.assertIn("ป.พ.พ. มาตรา 193/30", sec_keys)
         self.assertIn("ป.พ.พ. มาตรา 383", sec_keys)
 
+    def test_sync_github_brain_anti_shrink_guard(self) -> None:
+        from scripts.sync_github_brain import _check_anti_shrink_guard
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            remote_dir = root / "remote"
+            local_stale = root / "local_stale"
+            local_missing_type = root / "local_missing_type"
+            local_full = root / "local_full"
+            for d in (remote_dir, local_stale, local_missing_type, local_full):
+                (d / "99_System").mkdir(parents=True, exist_ok=True)
+
+            remote_nodes = {f"N-{i}": {"doc_type": "หนังสือเวียน"} for i in range(10)}
+            remote_nodes["LAW-1"] = {"doc_type": "กฎหมายที่เกี่ยวข้อง"}
+            (remote_dir / "99_System" / "neuro_graph.json").write_text(
+                json.dumps({"nodes": remote_nodes}), encoding="utf-8"
+            )
+
+            # Stale cache with fewer nodes -> must block
+            stale_nodes = {f"N-{i}": {"doc_type": "หนังสือเวียน"} for i in range(6)}
+            stale_nodes["LAW-1"] = {"doc_type": "กฎหมายที่เกี่ยวข้อง"}
+            (local_stale / "99_System" / "neuro_graph.json").write_text(
+                json.dumps({"nodes": stale_nodes}), encoding="utf-8"
+            )
+            err = _check_anti_shrink_guard(local_stale, remote_dir, force_shrink=False)
+            self.assertIsNotNone(err)
+            self.assertIn("SAFETY GUARD ABORTED PUSH", err or "")
+            # Force override allows intentional shrink
+            self.assertIsNone(_check_anti_shrink_guard(local_stale, remote_dir, force_shrink=True))
+
+            # Same/larger node count but missing an entire doc_type -> must block
+            missing_type_nodes = {f"N-{i}": {"doc_type": "หนังสือเวียน"} for i in range(12)}
+            (local_missing_type / "99_System" / "neuro_graph.json").write_text(
+                json.dumps({"nodes": missing_type_nodes}), encoding="utf-8"
+            )
+            err_type = _check_anti_shrink_guard(local_missing_type, remote_dir, force_shrink=False)
+            self.assertIsNotNone(err_type)
+            self.assertIn("กฎหมายที่เกี่ยวข้อง", err_type or "")
+
+            # Superset with all doc_types -> must pass
+            full_nodes = dict(remote_nodes)
+            full_nodes["GUIDE-1"] = {"doc_type": "บทวิเคราะห์และคู่มือ"}
+            (local_full / "99_System" / "neuro_graph.json").write_text(
+                json.dumps({"nodes": full_nodes}), encoding="utf-8"
+            )
+            self.assertIsNone(_check_anti_shrink_guard(local_full, remote_dir, force_shrink=False))
+
 
 if __name__ == "__main__":
     unittest.main()
