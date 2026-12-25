@@ -27,7 +27,7 @@ DEFAULT_BRAIN_FOLDER = "gprocurement-brain"
 MANIFEST_NAME = ".drive_sync_manifest.json"
 
 
-def _gdrive(*args: str, retries: int = 3) -> str:
+def _gdrive(*args: str, retries: int = 5) -> str:
     last_exc: Optional[Exception] = None
     for attempt in range(1, retries + 1):
         try:
@@ -36,8 +36,10 @@ def _gdrive(*args: str, retries: int = 3) -> str:
         except subprocess.CalledProcessError as exc:
             last_exc = exc
             if attempt < retries:
-                time.sleep(1.5 * attempt)
+                time.sleep(2.0 * (2 ** (attempt - 1)))
             else:
+                if exc.stderr:
+                    print(f"[gdrive stderr] {exc.stderr.strip()}", file=sys.stderr)
                 raise
     raise RuntimeError(f"gdrive failed: {last_exc}")
 
@@ -230,7 +232,7 @@ def _sync_dir_to_drive(
         return "uploaded", rel_key, local_md5
 
     if file_jobs:
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        with ThreadPoolExecutor(max_workers=2) as pool:
             futs = [pool.submit(_upload_one, e, rk, md, ex) for e, rk, md, ex in file_jobs]
             for fut in as_completed(futs):
                 action, rk, md = fut.result()

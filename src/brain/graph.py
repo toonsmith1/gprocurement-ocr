@@ -755,6 +755,39 @@ def discover_deterministic_synapses(neurons: List[Neuron]) -> Dict[str, int]:
         if match_mr is not None:
             mr_anchor_cues.append((body_cue, match_mr))
 
+    # Active Central Price Committee Announcement pillars (หลักเกณฑ์ราคากลางงานก่อสร้าง)
+    active_price_docs = sorted(
+        [
+            n for n in neurons
+            if n.lang == "th"
+            and n.status in {"active", "amended"}
+            and ("ราคากลาง" in n.category or n.doc_type in {"คู่มือ", "ประกาศ"})
+        ],
+        key=_chrono_key,
+        reverse=True,
+    )
+    price_cue_patterns = (
+        ("หลักเกณฑ์และวิธีการกำหนดราคากลางงานก่อสร้าง", "หลักเกณฑ์และวิธีการกำหนดราคากลางงานก่อสร้าง"),
+        ("หลักเกณฑ์การคํานวณราคากลางงานก่อสร้างอาคาร", "งานก่อสร้างอาคาร"),
+        ("หลักเกณฑ์การคำนวณราคากลางงานก่อสร้างอาคาร", "งานก่อสร้างอาคาร"),
+        ("งานก่อสร้างทาง สะพาน และท่อเหลี่ยม", "งานก่อสร้างทาง สะพาน และท่อเหลี่ยม"),
+        ("งานก่อสร้างชลประทาน", "งานก่อสร้างชลประทาน"),
+        ("อัตราดอกเบี้ยเงินกู้สำหรับใช้เป็นเกณฑ์ในการคำนวณราคากลาง", "อัตราดอกเบี้ยเงินกู้สำหรับใช้เป็นเกณฑ์ในการคำนวณราคากลาง"),
+    )
+    price_anchor_cues: List[Tuple[str, Neuron]] = []
+    for title_sub, body_cue in price_cue_patterns:
+        match_p = next(
+            (
+                p for p in active_price_docs
+                if title_sub in p.title
+                and "สรุปสาระสำคัญ" not in p.title
+                and p.category == "ประกาศ_ราคากลาง"
+            ),
+            None,
+        )
+        if match_p is not None:
+            price_anchor_cues.append((body_cue, match_p))
+
     anchor_src_types = {"หนังสือเวียน", "ประกาศ", "คู่มือ"}
     for src in neurons:
         if src.lang != "th" or src.doc_type not in anchor_src_types or src.status in {"cancelled", "superseded"}:
@@ -774,6 +807,13 @@ def discover_deterministic_synapses(neurons: List[Neuron]) -> Dict[str, int]:
             if cue in full_txt:
                 if _add_unique(src.related, mr_node.id):
                     counts["core_law_anchors"] += 1
+
+        # Link to active Central Price Committee Announcement pillars when explicitly referenced
+        if "ราคากลาง" in full_txt:
+            for cue, p_node in price_anchor_cues:
+                if p_node.id != src.id and cue in full_txt:
+                    if _add_unique(src.related, p_node.id):
+                        counts["core_law_anchors"] += 1
 
         # Link to พ.ร.บ. 2560 if doc substantively interprets >= 2 distinct Act sections
         # (or >= 1 Act section when the title explicitly names พ.ร.บ. จัดซื้อจัดจ้างฯ)
