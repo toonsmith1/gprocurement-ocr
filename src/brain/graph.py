@@ -601,6 +601,8 @@ def discover_deterministic_synapses(neurons: List[Neuron]) -> Dict[str, int]:
         "circular_repeals": 0,
         "core_law_anchors": 0,
         "sibling_clause_links": 0,
+        "sibling_section_links": 0,
+        "related_law_links": 0,
     }
 
     def _add_unique(lst: List[str], val: str) -> bool:
@@ -609,13 +611,15 @@ def discover_deterministic_synapses(neurons: List[Neuron]) -> Dict[str, int]:
             return True
         return False
 
-    # 1. Law-family chronological amendment links (e.g., ระเบียบ ฉบับที่ 2/3 -> ระเบียบ พ.ศ. 2560)
+    # 1. Law-family chronological amendment links (e.g., ระเบียบ ฉบับที่ 2/3 -> ระเบียบ พ.ศ. 2560,
+    #    and external multi-edition regulations in กฎหมายที่เกี่ยวข้อง)
+    amendable_types = {"กฎกระทรวง", "ระเบียบ", "กฎหมายที่เกี่ยวข้อง"}
     base_candidates = [
         n for n in neurons
-        if n.doc_type in {"กฎกระทรวง", "ระเบียบ"} and (n.edition is None or n.edition <= 1)
+        if n.doc_type in amendable_types and (n.edition is None or n.edition <= 1)
     ]
     for n in neurons:
-        if n.doc_type not in {"กฎกระทรวง", "ระเบียบ"} or not n.edition or n.edition < 2:
+        if n.doc_type not in amendable_types or not n.edition or n.edition < 2:
             continue
         for base in base_candidates:
             if base.id == n.id or _is_strictly_older(n, base):
@@ -703,7 +707,7 @@ def discover_deterministic_synapses(neurons: List[Neuron]) -> Dict[str, int]:
                     if _add_unique(src.related, tgt.id):
                         counts["circular_citations"] += 1
 
-    # 3. Circular -> Core Statutory Anchors (ระเบียบ 2560, Specific กฎกระทรวง, พ.ร.บ. 2560)
+    # 3. Circular/Announcement/Manual -> Core Statutory Anchors (ระเบียบ 2560, Specific กฎกระทรวง, พ.ร.บ. 2560)
     thai_acts = [n for n in neurons if n.doc_type == "พ.ร.บ." and n.lang == "th" and n.status in {"active", "amended"}]
     primary_act = sorted(thai_acts, key=_chrono_key)[0] if thai_acts else None
 
@@ -723,37 +727,44 @@ def discover_deterministic_synapses(neurons: List[Neuron]) -> Dict[str, int]:
     mr_anchor_cues: List[Tuple[str, Neuron]] = []
     mr_cue_patterns = (
         ("ส่งเสริมหรือสนับสนุน", "กฎกระทรวงกำหนดพัสดุและวิธีการจัดซื้อจัดจ้างพัสดุที่รัฐต้องการส่งเสริมหรือสนับสนุน"),
+        ("ส่งเสริมหรือสนับสนุน", "กฎกระทรวงเรื่องพัสดุที่รัฐต้องการส่งเสริมหรือสนับสนุน"),
         ("วงเงินการจัดซื้อจัดจ้างพัสดุโดยวิธีเฉพาะเจาะจง", "กฎกระทรวงกำหนดวงเงิน"),
         ("กรณีการจัดซื้อจัดจ้างพัสดุโดยวิธีเฉพาะเจาะจง", "กฎกระทรวงกำหนดกรณีการจัดซื้อจัดจ้างพัสดุโดยวิธีเฉพาะเจาะจง"),
         ("การขึ้นทะเบียนที่ปรึกษา", "กฎกระทรวงกำหนดหลักเกณฑ์ วิธีการ และเงื่อนไขการขึ้นทะเบียนที่ปรึกษา"),
         ("ใช้สิทธิอุทธรณ์ไม่ได้", "กฎกระทรวงกำหนดเรื่องการจัดซื้อจัดจ้างกับหน่วยงานของรัฐที่ใช้สิทธิอุทธรณ์ไม่ได้"),
         ("อัตราค่าจ้างผู้ให้บริการงานจ้างออกแบบ", "กฎกระทรวงกำหนดอัตราค่าจ้างผู้ให้บริการงานจ้างออกแบบหรือควบคุมงานก่อสร้าง"),
         ("ผู้ที่มีสิทธิขอขึ้นทะเบียนผู้ประกอบการ", "กฎกระทรวงกำหนดหลักเกณฑ์เกี่ยวกับผู้ที่มีสิทธิขอขึ้นทะเบียนผู้ประกอบการ"),
+        ("ลักษณะเป็นการทิ้งงาน", "กฎกระทรวงกำหนดการกระทำอันมีลักษณะเป็นการทิ้งงาน"),
+        ("หน่วยงานอื่นเป็นหน่วยงานของรัฐ", "กฎกระทรวงกำหนดให้หน่วยงานอื่นเป็นหน่วยงานของรัฐ"),
     )
-    active_base_mrs = sorted(
+    active_all_mrs = sorted(
         [
             n for n in neurons
             if n.doc_type == "กฎกระทรวง"
             and n.lang == "th"
             and n.status in {"active", "amended"}
-            and (n.edition is None or n.edition <= 1)
         ],
         key=_chrono_key,
         reverse=True,
     )
+    active_base_mrs = [n for n in active_all_mrs if n.edition is None or n.edition <= 1]
     for title_sub, body_cue in mr_cue_patterns:
         match_mr = next((m for m in active_base_mrs if title_sub in m.title), None)
+        if match_mr is None:
+            match_mr = next((m for m in active_all_mrs if title_sub in m.title), None)
         if match_mr is not None:
             mr_anchor_cues.append((body_cue, match_mr))
 
+    anchor_src_types = {"หนังสือเวียน", "ประกาศ", "คู่มือ"}
     for src in neurons:
-        if src.lang != "th" or src.doc_type != "หนังสือเวียน" or src.status in {"cancelled", "superseded"}:
+        if src.lang != "th" or src.doc_type not in anchor_src_types or src.status in {"cancelled", "superseded"}:
             continue
         full_txt = f"{src.title}\n{(src.body_markdown or '')[:6000]}"
 
-        # Link to ระเบียบกระทรวงการคลัง พ.ศ. 2560 when circular cites clauses of the regulation
-        if reg_2560 is not None and src.cites_clauses and (
-            "ระเบียบกระทรวงการคลัง" in full_txt or "ระเบียบฯ" in full_txt
+        # Link to ระเบียบกระทรวงการคลัง พ.ศ. 2560 when circular cites clauses or explicitly invokes it in title
+        if reg_2560 is not None and (
+            (src.cites_clauses and ("ระเบียบกระทรวงการคลัง" in full_txt or "ระเบียบฯ" in full_txt))
+            or "ระเบียบกระทรวงการคลังว่าด้วยการจัดซื้อจัดจ้าง" in src.title
         ):
             if _add_unique(src.related, reg_2560.id):
                 counts["core_law_anchors"] += 1
@@ -764,12 +775,23 @@ def discover_deterministic_synapses(neurons: List[Neuron]) -> Dict[str, int]:
                 if _add_unique(src.related, mr_node.id):
                     counts["core_law_anchors"] += 1
 
-        # Link to พ.ร.บ. 2560 if circular substantively interprets >= 3 distinct Act sections
-        if primary_act is not None and len(src.cites_sections) >= 3:
+        # Link to พ.ร.บ. 2560 if doc substantively interprets >= 2 distinct Act sections
+        # (or >= 1 Act section when the title explicitly names พ.ร.บ. จัดซื้อจัดจ้างฯ)
+        act_secs = [s for s in src.cites_sections if s.startswith("มาตรา ")]
+        if primary_act is not None and (
+            len(act_secs) >= 2
+            or (
+                len(act_secs) >= 1
+                and (
+                    "พระราชบัญญัติการจัดซื้อจัดจ้าง" in src.title
+                    or "พ.ร.บ." in src.title
+                )
+            )
+        ):
             if _add_unique(src.related, primary_act.id):
                 counts["core_law_anchors"] += 1
 
-    # 4. Sibling Circular Shared Rare-Clause Discovery (capped at top-3 closest peers per circular)
+    # 4a. Sibling Circular Shared Rare-Clause Discovery (capped at top-3 closest peers per circular)
     active_th_circs = [
         n for n in neurons
         if n.lang == "th" and n.doc_type == "หนังสือเวียน" and n.status in {"active", "amended"} and n.cites_clauses
@@ -808,10 +830,59 @@ def discover_deterministic_synapses(neurons: List[Neuron]) -> Dict[str, int]:
             if _add_unique(src.related, peer_id):
                 counts["sibling_clause_links"] += 1
 
-    # 5. External Related Law Cross-Citations (e.g., กวจ. circulars citing ป.พ.พ. มาตรา 383 -> ป.พ.พ. neuron)
+    # 4b. Sibling Circular Shared Rare-Section Discovery (พ.ร.บ. 2560 มาตรา, capped at top-3 peers)
+    active_sec_circs = [
+        n for n in neurons
+        if n.lang == "th"
+        and n.doc_type == "หนังสือเวียน"
+        and n.status in {"active", "amended"}
+        and any(s.startswith("มาตรา ") for s in n.cites_sections)
+    ]
+    sec_df: Dict[str, int] = defaultdict(int)
+    for c in active_sec_circs:
+        for s in {sec for sec in c.cites_sections if sec.startswith("มาตรา ")}:
+            sec_df[s] += 1
+    rare_secs = {s for s, freq in sec_df.items() if 2 <= freq <= 8}
+
+    sec_peer_scores: Dict[str, List[Tuple[int, str]]] = defaultdict(list)
+    for i in range(len(active_sec_circs)):
+        a = active_sec_circs[i]
+        a_rare = {s for s in a.cites_sections if s in rare_secs}
+        if not a_rare:
+            continue
+        a_primary = a.topics[0] if a.topics else ""
+        for j in range(i + 1, len(active_sec_circs)):
+            b = active_sec_circs[j]
+            shared_rare = a_rare.intersection(b.cites_sections)
+            if not shared_rare:
+                continue
+            shared_topics = set(a.topics).intersection(b.topics)
+            same_primary = bool(a_primary and b.topics and b.topics[0] == a_primary)
+            if not (same_primary or len(shared_topics) >= 2):
+                continue
+            score = len(shared_rare) * 3 + len(shared_topics) * 2 + len(set(a.cites_clauses).intersection(b.cites_clauses))
+            sec_peer_scores[a.id].append((score, b.id))
+            sec_peer_scores[b.id].append((score, a.id))
+
+    for nid, scored_peers in sec_peer_scores.items():
+        scored_peers.sort(key=lambda x: (-x[0], x[1]))
+        src = by_id_map[nid]
+        for _, peer_id in scored_peers[:3]:
+            if _add_unique(src.related, peer_id):
+                counts["sibling_section_links"] += 1
+
+    # 5. External Related Law & External Regulation Cross-Citations
+    #    (covers both core procurement docs -> external laws AND external LAW <-> LAW statutory citations)
     from .extractor import RELATED_LAW_SPECS, detect_related_law_namespace
 
-    counts["related_law_links"] = 0
+    external_reg_cues: Tuple[Tuple[str, re.Pattern[str]], ...] = (
+        ("ว่าด้วยการเบิกเงินจากคลัง", re.compile(r"(?:การเบิกเงินจากคลัง|การเบิกจ่ายเงินจากคลัง|เก็บรักษาเงินและการนำเงินส่งคลัง)")),
+        ("ก่อหนี้ผูกพันข้ามปีงบประมาณ", re.compile(r"ก่อหนี้ผูกพันข้ามปีงบประมาณ")),
+        ("หลักการจำแนกประเภทรายจ่าย", re.compile(r"(?:หลักการจำแนกประเภทรายจ่าย|จำแนกประเภทรายจ่ายตามงบประมาณ|นร\s*0704\s*/\s*ว\s*(?:33|68))")),
+        ("ว่าด้วยงานสารบรรณ", re.compile(r"(?:ระเบียบสำนักนายกรัฐมนตรีว่าด้วยงานสารบรรณ|ว่าด้วยงานสารบรรณ)")),
+        ("ค่าใช้จ่ายในการฝึกอบรม", re.compile(r"(?:ค่าใช้จ่ายในการฝึกอบรม|การจัดงานและการประชุมระหว่างประเทศ)")),
+    )
+
     related_law_neurons = [
         n
         for n in neurons
@@ -827,34 +898,66 @@ def discover_deterministic_synapses(neurons: List[Neuron]) -> Dict[str, int]:
             if ns:
                 rel_ns_map[ns].append(rn)
 
+        # Base (edition <= 1) external regulation targets matched by title cue
+        ext_reg_targets: List[Tuple[re.Pattern[str], Neuron]] = []
+        base_rel_laws = sorted(
+            [rn for rn in related_law_neurons if rn.edition is None or rn.edition <= 1],
+            key=_chrono_key,
+        )
+        for title_sub, body_re in external_reg_cues:
+            target_rn = next((rn for rn in base_rel_laws if title_sub in rn.title), None)
+            if target_rn is not None:
+                ext_reg_targets.append((body_re, target_rn))
+
         for src in neurons:
-            if src.doc_type == "กฎหมายที่เกี่ยวข้อง" or src.status in {"cancelled", "superseded"}:
+            if src.status in {"cancelled", "superseded"}:
                 continue
+            src_ns = detect_related_law_namespace(src.title, src.category) if src.doc_type == "กฎหมายที่เกี่ยวข้อง" else None
             matched_rel_ids: Set[str] = set()
+
             # 5a. Direct namespaced section match (highest precision: e.g. "ป.พ.พ. มาตรา 383")
             for sec in src.cites_sections:
                 for rn_id in rel_sec_index.get(sec, ()):
-                    matched_rel_ids.add(rn_id)
-            # 5b. Fallback: explicit mention of the external law in body + shared topic
-            if not matched_rel_ids and src.body_markdown:
-                body_sample = f"{src.title}\n{src.body_markdown[:12000]}"
-                for prefix, _, law_re in RELATED_LAW_SPECS:
-                    if prefix not in rel_ns_map or not law_re.search(body_sample):
+                    if rn_id == src.id:
                         continue
-                    for rn in rel_ns_map[prefix]:
-                        if _shares_topic(src, rn):
+                    rn = by_id_map.get(rn_id)
+                    if rn is not None and src_ns and detect_related_law_namespace(rn.title, rn.category) == src_ns:
+                        continue
+                    matched_rel_ids.add(rn_id)
+
+            # 5b. Explicit mention of any external Act or Regulation in body/title (never skipped after 5a)
+            if src.body_markdown:
+                body_sample = thai_to_arabic_digits(f"{src.title}\n{src.body_markdown[:12000]}")
+                for prefix, _, law_re in RELATED_LAW_SPECS:
+                    if prefix == src_ns or prefix not in rel_ns_map or not law_re.search(body_sample):
+                        continue
+                    # For multi-volume codes like ป.พ.พ. (6 volumes), require topic match unless section matched;
+                    # for single-statute Acts (1-2 nodes), explicit statutory name mention is already high-precision.
+                    cands = rel_ns_map[prefix]
+                    for rn in cands:
+                        if rn.id == src.id or _same_law_family(src, rn):
+                            continue
+                        if len(cands) <= 2 or _shares_topic(src, rn):
                             matched_rel_ids.add(rn.id)
+
+                for body_re, target_rn in ext_reg_targets:
+                    if target_rn.id == src.id or _same_law_family(src, target_rn):
+                        continue
+                    if body_re.search(body_sample):
+                        matched_rel_ids.add(target_rn.id)
+
             for rn_id in sorted(matched_rel_ids):
                 if _add_unique(src.related, rn_id):
                     counts["related_law_links"] += 1
 
     logger.info(
-        "Discovered deterministic synapses: family_amends=%d, circular_citations=%d, circular_repeals=%d, core_law_anchors=%d, sibling_clause_links=%d, related_law_links=%d",
+        "Discovered deterministic synapses: family_amends=%d, circular_citations=%d, circular_repeals=%d, core_law_anchors=%d, sibling_clause_links=%d, sibling_section_links=%d, related_law_links=%d",
         counts["family_amends"],
         counts["circular_citations"],
         counts["circular_repeals"],
         counts["core_law_anchors"],
         counts["sibling_clause_links"],
+        counts["sibling_section_links"],
         counts["related_law_links"],
     )
     return counts

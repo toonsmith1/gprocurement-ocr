@@ -751,6 +751,63 @@ class TestLegalLifecycleMechanisms(unittest.TestCase):
         self.assertEqual(ignored_cnt, 1)
         self.assertEqual([n.id for n in kept], ["ACT-2560-11111111"])
 
+    def test_expanded_deterministic_synapse_discovery(self) -> None:
+        from src.brain.graph import discover_deterministic_synapses, resolve_bidirectional_synapses
+
+        law_budget = Neuron(
+            id="LAW-2561-11111111", uuid="11111111-1111-1111-1111-111111111111",
+            note_name="พ.ร.บ.วินัยการเงินฯ 2561", title="พระราชบัญญัติวินัยการเงินการคลังของรัฐ พ.ศ. 2561",
+            category="กฎหมายที่เกี่ยวข้อง", doc_type="กฎหมายที่เกี่ยวข้อง", lang="th", status="active",
+            doc_no="", doc_date="2018-04-19", year_be=2561, edition=None, source_url="",
+            source_filename="", source_md_path="f1.md", pages=10, content_hash="h1",
+            body_markdown="มาตรา 39 และมาตรา 61", cites_sections=["พ.ร.บ.วินัยการเงินฯ มาตรา 39"],
+            topics=["วงเงินจัดซื้อจัดจ้าง"],
+        )
+        law_saraban = Neuron(
+            id="LAW-2526-22222222", uuid="22222222-2222-2222-2222-222222222222",
+            note_name="ระเบียบงานสารบรรณ 2526", title="ระเบียบสำนักนายกรัฐมนตรีว่าด้วยงานสารบรรณ พ.ศ. 2526",
+            category="กฎหมายที่เกี่ยวข้อง", doc_type="กฎหมายที่เกี่ยวข้อง", lang="th", status="active",
+            doc_no="", doc_date="1983-01-01", year_be=2526, edition=1, source_url="",
+            source_filename="", source_md_path="f2.md", pages=10, content_hash="h2",
+            body_markdown="ข้อ 1", topics=["แนวทางปฏิบัติและข้อหารือทั่วไป"],
+        )
+        law_disburse = Neuron(
+            id="LAW-2562-33333333", uuid="33333333-3333-3333-3333-333333333333",
+            note_name="ระเบียบเบิกเงินจากคลัง 2562", title="ระเบียบกระทรวงการคลังว่าด้วยการเบิกเงินจากคลัง พ.ศ. 2562",
+            category="กฎหมายที่เกี่ยวข้อง", doc_type="กฎหมายที่เกี่ยวข้อง", lang="th", status="active",
+            doc_no="", doc_date="2019-01-01", year_be=2562, edition=1, source_url="",
+            source_filename="", source_md_path="f3.md", pages=10, content_hash="h3",
+            body_markdown="อาศัยอำนาจตามความในพระราชบัญญัติวินัยการเงินการคลังของรัฐ พ.ศ. 2561",
+            topics=["วงเงินจัดซื้อจัดจ้าง"],
+        )
+        cir_a = Neuron(
+            id="CIR-2567-44444444", uuid="44444444-4444-4444-4444-444444444444",
+            note_name="ว 101", title="ซ้อมความเข้าใจการใช้ลายมือชื่ออิเล็กทรอนิกส์",
+            category="เวียน_กวจ", doc_type="หนังสือเวียน", lang="th", status="active",
+            doc_no="ว 101", doc_date="2024-01-01", year_be=2567, edition=None, source_url="",
+            source_filename="", source_md_path="f4.md", pages=2, content_hash="h4",
+            body_markdown="ให้ปฏิบัติตามระเบียบสำนักนายกรัฐมนตรีว่าด้วยงานสารบรรณ และมาตรา 97 แห่ง พ.ร.บ. 2560",
+            cites_sections=["มาตรา 97"], topics=["สัญญาและการบริหารสัญญา"],
+        )
+        cir_b = Neuron(
+            id="CIR-2568-55555555", uuid="55555555-5555-5555-5555-555555555555",
+            note_name="ว 202", title="แนวทางการแก้ไขสัญญาตามมาตรา 97",
+            category="เวียน_กวจ", doc_type="หนังสือเวียน", lang="th", status="active",
+            doc_no="ว 202", doc_date="2025-01-01", year_be=2568, edition=None, source_url="",
+            source_filename="", source_md_path="f5.md", pages=2, content_hash="h5",
+            body_markdown="การแก้ไขสัญญาตามมาตรา 97",
+            cites_sections=["มาตรา 97"], topics=["สัญญาและการบริหารสัญญา"],
+        )
+
+        neurons = [law_budget, law_saraban, law_disburse, cir_a, cir_b]
+        counts = discover_deterministic_synapses(neurons)
+        resolve_bidirectional_synapses(neurons)
+
+        self.assertGreaterEqual(counts["sibling_section_links"], 1)
+        self.assertIn("CIR-2568-55555555", cir_a.related)
+        self.assertIn("LAW-2526-22222222", cir_a.related)
+        self.assertIn("LAW-2561-11111111", law_disburse.related)
+
 
 if __name__ == "__main__":
     unittest.main()
