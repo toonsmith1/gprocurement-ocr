@@ -258,14 +258,14 @@ canvas#overlayCanvas { pointer-events: none; }
 .search-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
 .status-seg {
-  display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px;
+  display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px;
   margin-top: 8px; padding: 3px; border-radius: 9px;
   background: var(--surface-subtle); border: 1px solid var(--border);
 }
 .seg-chip {
-  font-size: 11.5px; font-weight: 600; padding: 4px 2px; border-radius: 6px;
+  font-size: 10.8px; font-weight: 600; padding: 4px 1px; border-radius: 6px;
   border: none; background: transparent; color: var(--muted); cursor: pointer;
-  transition: all 0.14s ease; text-align: center;
+  transition: all 0.14s ease; text-align: center; white-space: nowrap;
 }
 .seg-chip:hover { color: var(--text); }
 .seg-chip.active {
@@ -295,7 +295,7 @@ select.ctrl-full { grid-column: 1 / -1; }
 }
 .doc-item::before {
   content: ""; position: absolute; left: 4px; top: 10px; bottom: 10px; width: 3px;
-  border-radius: 3px; background: var(--item-color, var(--green)); opacity: 0.78;
+  border-radius: 3px; background: var(--item-color, var(--green)); opacity: 0.85;
 }
 .doc-item:hover { background: var(--surface-hover); }
 .doc-item.selected {
@@ -307,23 +307,63 @@ select.ctrl-full { grid-column: 1 / -1; }
 }
 .doc-item-meta {
   font-size: 11px; color: var(--muted); margin-top: 4px;
-  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
 }
 .meta-pill {
   font-size: 10.5px; padding: 1px 6px; border-radius: 4px;
   background: var(--surface-subtle); color: var(--text-secondary);
 }
+.flag-pill {
+  font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px;
+}
+.flag-review { background: rgba(251, 146, 60, 0.18); color: #fb923c; }
+.flag-amended { background: rgba(250, 204, 21, 0.18); color: #facc15; }
+.flag-ext { background: rgba(129, 140, 248, 0.18); color: #818cf8; }
+body.light .flag-review { color: #c2410c; }
+body.light .flag-amended { color: #a16207; }
+body.light .flag-ext { color: #4338ca; }
 
 /* ==================== FLOATING BOTTOM GLASS DOCK ==================== */
 .dock-wrap {
-  position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
-  z-index: 22; display: flex; flex-direction: column; align-items: center; gap: 8px;
-  max-width: calc(100vw - 32px);
+  position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+  z-index: 22; display: flex; flex-direction: column; align-items: center; gap: 7px;
+  max-width: calc(100vw - 24px);
   transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
 }
 .app.ui-hidden .dock-wrap {
-  transform: translate(-50%, 90px); opacity: 0; pointer-events: none;
+  transform: translate(-50%, 110px); opacity: 0; pointer-events: none;
 }
+
+/* Interactive Spotlight Filter Strip (click any category to isolate/highlight in 3D!) */
+.spotlight-bar {
+  display: flex; align-items: center; gap: 4px; flex-wrap: nowrap;
+  padding: 3px 5px; border-radius: 999px; overflow-x: auto; scrollbar-width: none;
+  background: var(--surface); border: 1px solid var(--border);
+  backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: var(--shadow-sm), var(--sheen); max-width: 100%;
+}
+.spotlight-bar::-webkit-scrollbar { display: none; }
+.spot-pill {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px;
+  padding: 0 9px; border-radius: 999px; border: 1px solid transparent;
+  background: transparent; color: var(--text-secondary); cursor: pointer;
+  font-size: 11.2px; font-weight: 600; white-space: nowrap; flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+.spot-pill:hover { background: var(--surface-hover); color: var(--text); }
+.spot-pill.active {
+  background: var(--spot-bg, var(--accent-soft));
+  color: var(--spot-fg, var(--text));
+  border-color: var(--spot-bd, var(--border-strong));
+}
+.spot-cnt {
+  font-family: var(--font-mono); font-size: 10.2px; opacity: 0.8;
+}
+.spot-sym {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 12px; height: 12px; flex-shrink: 0;
+}
+
 .dock {
   display: flex; align-items: center; gap: 2px; flex-wrap: nowrap; justify-content: center;
   padding: 4px 6px; border-radius: 13px; overflow-x: auto; scrollbar-width: none;
@@ -646,21 +686,46 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
         <div class="hc-meta" id="hcMeta"></div>
       </div>
 
-      <!-- Bottom Floating Glass Dock -->
+      <!-- Bottom Floating Glass Dock + Interactive Spotlight Bar -->
       <div class="dock-wrap">
         <div class="legend-popover" id="legendPopover">
-          <span class="leg-item"><span class="dot" style="background:#38bdf8"></span>พ.ร.บ. 2560</span>
-          <span class="leg-item"><span class="dot" style="background:#22c55e"></span>กฎกระทรวง / ระเบียบ / ประกาศ</span>
-          <span class="leg-item"><span class="dot" style="background:#eab308"></span>มีแก้ไขเพิ่มเติม</span>
-          <span class="leg-item"><span class="dot" style="background:#f59e0b"></span>กฎหมายที่เกี่ยวข้อง</span>
-          <span class="leg-item"><span class="dot" style="background:#a855f7"></span>บทวิเคราะห์และคู่มือ</span>
+          <span class="leg-item"><span class="dot" style="background:#38bdf8"></span>พ.ร.บ. 2560 (แกนกลาง)</span>
+          <span class="leg-item"><span class="dot" style="background:#22c55e"></span>กฎหมายพัสดุ (ใช้งานปกติ)</span>
+          <span class="leg-item"><span class="dot" style="background:#818cf8;box-shadow:0 0 0 2px rgba(129,140,248,0.45)"></span>กฎหมายที่เกี่ยวข้อง (วงโคจรเส้นประรอบนอก)</span>
+          <span class="leg-item"><span class="dot" style="background:#facc15;box-shadow:0 0 0 2px rgba(250,204,21,0.55)"></span>มีการปรับปรุง (วงแหวนทองทึบ)</span>
+          <span class="leg-item"><span class="dot" style="background:#fb923c;box-shadow:0 0 0 2px rgba(251,146,60,0.6)"></span>ต้องตรวจทาน (คลื่นเรดาร์เตือน)</span>
+          <span class="leg-item"><span class="dot" style="background:#c084fc"></span>บทวิเคราะห์และคู่มือ (ดาว 4 แฉก)</span>
           <span class="leg-item"><span class="dot" style="background:#3b82f6"></span>Topic Hub</span>
           <span class="leg-item"><span class="dot" style="background:#2dd4bf"></span>มาตรา (Deep X-Ray)</span>
           <span class="leg-item"><span class="dot" style="background:#f472b6"></span>ข้อระเบียบ (Deep X-Ray)</span>
           <span class="leg-item"><span class="dot" style="background:#ef4444"></span>ยกเลิก / แทนที่</span>
-          <span class="leg-item"><span class="leg-line" style="background:#eab308"></span>แก้ไข</span>
+          <span class="leg-item"><span class="leg-line" style="background:#facc15"></span>แก้ไข</span>
           <span class="leg-item"><span class="leg-line" style="background:#ef4444"></span>ยกเลิก/แทนที่</span>
           <span class="leg-item"><span class="leg-line" style="background:#38bdf8"></span>เชื่อมโยง</span>
+        </div>
+
+        <!-- Always-visible Interactive Category Spotlight Bar (click to spotlight!) -->
+        <div class="spotlight-bar" id="spotlightBar" role="group" aria-label="Spotlight legal categories">
+          <button class="spot-pill" data-spot="procurement" style="--spot-bg:rgba(34,197,94,0.16);--spot-fg:#4ade80;--spot-bd:rgba(34,197,94,0.42);" title="คลิกเพื่อส่องเฉพาะกฎหมายจัดซื้อจัดจ้างภาครัฐ (แกนกลาง)">
+            <span class="spot-sym"><svg width="10" height="10" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5" fill="#22c55e"/></svg></span>
+            <span>พัสดุ</span><span class="spot-cnt" id="cntProc">0</span>
+          </button>
+          <button class="spot-pill" data-spot="related" style="--spot-bg:rgba(129,140,248,0.18);--spot-fg:#a5b4fc;--spot-bd:rgba(129,140,248,0.48);" title="คลิกเพื่อส่องเฉพาะกฎหมายที่เกี่ยวข้อง (วงโคจรรอบนอก: ป.พ.พ., ป.ป.ช., งบฯ, สารบรรณ...)">
+            <span class="spot-sym"><svg width="12" height="12" viewBox="0 0 14 14"><circle cx="7" cy="7" r="3" fill="#818cf8"/><circle cx="7" cy="7" r="5.8" fill="none" stroke="#818cf8" stroke-width="1.3" stroke-dasharray="2.2 1.8"/></svg></span>
+            <span>กฎหมายที่เกี่ยวข้อง</span><span class="spot-cnt" id="cntRelated">0</span>
+          </button>
+          <button class="spot-pill" data-spot="amended" style="--spot-bg:rgba(250,204,21,0.16);--spot-fg:#fde047;--spot-bd:rgba(250,204,21,0.45);" title="คลิกเพื่อส่องเฉพาะฉบับที่มีการแก้ไขปรับปรุงเพิ่มเติม (วงแหวนทอง)">
+            <span class="spot-sym"><svg width="12" height="12" viewBox="0 0 14 14"><circle cx="7" cy="7" r="3" fill="#facc15"/><circle cx="7" cy="7" r="5.6" fill="none" stroke="#facc15" stroke-width="1.4"/></svg></span>
+            <span>มีการปรับปรุง</span><span class="spot-cnt" id="cntAmended">0</span>
+          </button>
+          <button class="spot-pill" data-spot="needs_review" style="--spot-bg:rgba(251,146,60,0.18);--spot-fg:#fdba74;--spot-bd:rgba(251,146,60,0.52);" title="คลิกเพื่อส่องเฉพาะเอกสารที่ต้องตรวจทานผลกระทบจากกฎหมายแก้ไข (คลื่นเรดาร์สีส้ม)">
+            <span class="spot-sym"><svg width="12" height="12" viewBox="0 0 14 14"><circle cx="7" cy="7" r="2.8" fill="#fb923c"/><circle cx="7" cy="7" r="5.7" fill="none" stroke="#fb923c" stroke-width="1.4" opacity="0.75"/></svg></span>
+            <span>ต้องตรวจ</span><span class="spot-cnt" id="cntReview">0</span>
+          </button>
+          <button class="spot-pill" data-spot="guides" style="--spot-bg:rgba(192,132,252,0.16);--spot-fg:#d8b4fe;--spot-bd:rgba(192,132,252,0.45);" title="คลิกเพื่อส่องเฉพาะบทวิเคราะห์และคู่มือปฏิบัติ (ดาว 4 แฉก)">
+            <span class="spot-sym"><svg width="12" height="12" viewBox="0 0 14 14"><path d="M7 1 8.6 5.4 13 7 8.6 8.6 7 13 5.4 8.6 1 7 5.4 5.4Z" fill="#c084fc"/></svg></span>
+            <span>คู่มือ</span><span class="spot-cnt" id="cntGuides">0</span>
+          </button>
         </div>
 
         <div class="dock" role="toolbar" aria-label="Brain viewport controls">
@@ -740,7 +805,8 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
         </div>
         <div class="status-seg" id="statusFilters">
           <button class="seg-chip active" data-status="active_only">ใช้งาน</button>
-          <button class="seg-chip" data-status="amended">แก้ไข</button>
+          <button class="seg-chip" data-status="amended">ปรับปรุง</button>
+          <button class="seg-chip" data-status="needs_review">ต้องตรวจ</button>
           <button class="seg-chip" data-status="inactive">ยกเลิก</button>
           <button class="seg-chip" data-status="all">ทั้งหมด</button>
         </div>
@@ -931,16 +997,44 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
     return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
   }
 
+  let activeSpotlight = null;
+  function hasNeedsReview(d) {
+    return !!(d && !d._isHub && d.stale_warnings && d.stale_warnings.length > 0);
+  }
+  function matchesSpotlight(n) {
+    if (!activeSpotlight) return true;
+    if (!n || n._isHub) return false;
+    if (activeSpotlight === "procurement") {
+      return n.doc_type !== "กฎหมายที่เกี่ยวข้อง" && n.doc_type !== "บทวิเคราะห์และคู่มือ" && n.status !== "cancelled" && n.status !== "superseded";
+    }
+    if (activeSpotlight === "related") return n.doc_type === "กฎหมายที่เกี่ยวข้อง";
+    if (activeSpotlight === "amended") return n.status === "amended";
+    if (activeSpotlight === "needs_review") return hasNeedsReview(n);
+    if (activeSpotlight === "guides") return n.doc_type === "บทวิเคราะห์และคู่มือ";
+    return true;
+  }
+
+  // Populate live Spotlight bar counts
+  {
+    const liveDocs = allDocs.filter(d => d.status === "active" || d.status === "amended");
+    document.getElementById("cntProc").textContent = liveDocs.filter(d => d.doc_type !== "กฎหมายที่เกี่ยวข้อง" && d.doc_type !== "บทวิเคราะห์และคู่มือ").length;
+    document.getElementById("cntRelated").textContent = liveDocs.filter(d => d.doc_type === "กฎหมายที่เกี่ยวข้อง").length;
+    document.getElementById("cntAmended").textContent = liveDocs.filter(d => d.status === "amended").length;
+    document.getElementById("cntReview").textContent = liveDocs.filter(hasNeedsReview).length;
+    document.getElementById("cntGuides").textContent = liveDocs.filter(d => d.doc_type === "บทวิเคราะห์และคู่มือ").length;
+  }
+
   function docColor(d) {
     if (d._hubKind === "section") return "#2dd4bf";
     if (d._hubKind === "clause") return "#f472b6";
     if (d._isHub) return "#3b82f6";
     if (d.status === "cancelled" || d.status === "superseded") return "#ef4444";
-    if (d.status === "amended") return "#eab308";
-    if (d.doc_type === "พ.ร.บ.") return "#38bdf8";
-    if (d.doc_type === "บทวิเคราะห์และคู่มือ") return "#a855f7";
-    if (d.doc_type === "กฎหมายที่เกี่ยวข้อง") return "#f59e0b";
-    return "#22c55e";
+    if (hasNeedsReview(d)) return "#fb923c"; // Vivid Coral-Orange Warning Beacon (ต้องตรวจ)
+    if (d.status === "amended") return "#facc15"; // Bright Solar Gold (มีการปรับปรุง)
+    if (d.doc_type === "พ.ร.บ.") return "#38bdf8"; // Sky Cyan (พ.ร.บ. แม่บท)
+    if (d.doc_type === "บทวิเคราะห์และคู่มือ") return "#c084fc"; // Orchid (คู่มือวิเคราะห์)
+    if (d.doc_type === "กฎหมายที่เกี่ยวข้อง") return "#818cf8"; // Cool Royal Indigo (กฎหมายที่เกี่ยวข้อง)
+    return "#22c55e"; // Emerald Green (กฎหมายพัสดุใช้งานปกติ)
   }
 
   function statusBadgeHtml(st) {
@@ -957,6 +1051,7 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
   function matchesFilter(d) {
     if (filterStatus === "active_only" && (d.status === "cancelled" || d.status === "superseded")) return false;
     if (filterStatus === "amended" && d.status !== "amended") return false;
+    if (filterStatus === "needs_review" && !hasNeedsReview(d)) return false;
     if (filterStatus === "inactive" && d.status !== "cancelled" && d.status !== "superseded") return false;
     if (filterType && d.doc_type !== filterType) return false;
     if (filterTopic && !(d.topics || []).includes(filterTopic)) return false;
@@ -1001,7 +1096,7 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
       const yNorm = 1 - (idx / Math.max(1, hubNames.length - 1)) * 2;
       const rSlice = Math.sqrt(Math.max(0, 1 - yNorm * yNorm));
       const theta = goldenAngle * idx;
-      const R = 225;
+      const R = 210;
       const hn = {
         id: `HUB::${topic}`,
         _isHub: true, _isMicro: false, _hubKind: "topic",
@@ -1018,26 +1113,47 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
       gNodeById[hn.id] = hn;
     });
 
+    const extDocs = allDocs.filter(d => d.doc_type === "กฎหมายที่เกี่ยวข้อง");
+    const extIndexMap = new Map(extDocs.map((d, i) => [d.id, i]));
+
     allDocs.forEach((d, idx) => {
       const firstTopic = (d.topics || [])[0];
       const hub = firstTopic ? gNodeById[`HUB::${firstTopic}`] : null;
       const phi = goldenAngle * (idx + 7);
       const cosT = 1 - ((idx % 13) / 12) * 2;
       const sinT = Math.sqrt(Math.max(0, 1 - cosT * cosT));
-      const spread = d.doc_type === "พ.ร.บ." ? 16 : (88 + (idx % 6) * 24);
-      const bx = d.doc_type === "พ.ร.บ." ? 0 : (hub ? hub.x : 0);
-      const by = d.doc_type === "พ.ร.บ." ? 0 : (hub ? hub.y : 0);
-      const bz = d.doc_type === "พ.ร.บ." ? 0 : (hub ? hub.z : 0);
+
+      let nx, ny, nz;
+      if (d.doc_type === "กฎหมายที่เกี่ยวข้อง") {
+        // Place External Related Laws on a distinct outer satellite orbit (R = 268) around the procurement brain
+        const ei = extIndexMap.get(d.id) || 0;
+        const yExt = 1 - (ei / Math.max(1, extDocs.length - 1)) * 2;
+        const rExtSlice = Math.sqrt(Math.max(0, 1 - yExt * yExt));
+        const thExt = goldenAngle * (ei + 3);
+        const R_EXT = 268;
+        nx = Math.cos(thExt) * rExtSlice * R_EXT;
+        ny = yExt * R_EXT * 0.86;
+        nz = Math.sin(thExt) * rExtSlice * R_EXT;
+      } else {
+        const spread = d.doc_type === "พ.ร.บ." ? 14 : (84 + (idx % 6) * 22);
+        const bx = d.doc_type === "พ.ร.บ." ? 0 : (hub ? hub.x : 0);
+        const by = d.doc_type === "พ.ร.บ." ? 0 : (hub ? hub.y : 0);
+        const bz = d.doc_type === "พ.ร.บ." ? 0 : (hub ? hub.z : 0);
+        nx = bx + Math.cos(phi) * sinT * spread;
+        ny = by + cosT * spread;
+        nz = bz + Math.sin(phi) * sinT * spread;
+      }
+
       const baseRadius = d.doc_type === "พ.ร.บ." ? 16
         : (d.doc_type === "บทวิเคราะห์และคู่มือ" ? 13
-        : (d.doc_type === "กฎหมายที่เกี่ยวข้อง" ? 10.5
-        : (d.doc_type === "ระเบียบ" || d.doc_type === "กฎกระทรวง" || d.doc_type === "คู่มือ" ? 10 : 6.4)));
+        : (d.doc_type === "กฎหมายที่เกี่ยวข้อง" ? 11.2
+        : (hasNeedsReview(d) ? 10.5
+        : (d.status === "amended" ? 10.5
+        : (d.doc_type === "ระเบียบ" || d.doc_type === "กฎกระทรวง" || d.doc_type === "คู่มือ" ? 9.8 : 6.2)))));
       const node = {
         ...d,
         _isHub: false, _isMicro: false, _hubKind: null,
-        x: bx + Math.cos(phi) * sinT * spread,
-        y: by + cosT * spread,
-        z: bz + Math.sin(phi) * sinT * spread,
+        x: nx, y: ny, z: nz,
         vx: 0, vy: 0, vz: 0,
         radius: baseRadius, degree: 0,
         _rgb: hexToRgb01(docColor(d)),
@@ -1257,7 +1373,7 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
     lineBuf = gl.createBuffer();
 
     // 2. Volumetric Ray-Shaded 3D Neuron Orb Shader
-    //    Per vertex: pos(2), size(1), color(3), alpha(1), state(1: 0=normal, 1=hover/sel, 2=hub, 3=star)
+    //    state: 0=procurement, 1=hover/sel, 2=hub, 3=star, 4=related-law(dashed ring), 5=amended(gold ring), 6=needs-review(pulsing radar), 7=guide(diamond flare)
     orbProg = createProgram(
       `attribute vec2 a_pos;
        attribute float a_size;
@@ -1285,20 +1401,20 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
          float d = length(p);
          if (d > 1.0) discard;
 
-         // Background depth starfield dust mote
-         if (v_state > 2.5) {
+         // State 3: Background depth starfield dust mote
+         if (v_state > 2.5 && v_state < 3.5) {
            float soft = exp(-d * d * 5.2);
            gl_FragColor = vec4(v_color, soft * v_alpha);
            return;
          }
 
-         float coreR = 0.44;
+         float coreR = 0.42;
          vec3 col = vec3(0.0);
          float alpha = 0.0;
 
          // Soft volumetric outer corona halo
-         float halo = exp(-d * d * 4.4) * (v_state > 0.5 ? 0.68 : 0.36);
-         if (u_lightMode > 0.5) halo *= 0.28;
+         float halo = exp(-d * d * 4.5) * (v_state > 0.5 ? 0.62 : 0.34);
+         if (u_lightMode > 0.5) halo *= 0.25;
          col += v_color * halo;
          alpha = max(alpha, halo * v_alpha);
 
@@ -1316,7 +1432,7 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
            float spec = pow(max(dot(N, H), 0.0), 28.0);
            float fresnel = pow(1.0 - nz, 2.2);
 
-           vec3 base = v_color * (0.42 + 0.68 * diff);
+           vec3 base = v_color * (0.44 + 0.66 * diff);
            vec3 rim = mix(v_color, vec3(1.0), 0.55) * fresnel * (u_lightMode > 0.5 ? 0.35 : 0.85);
            vec3 sphereCol = base + rim + vec3(1.0) * spec * 0.82;
 
@@ -1325,13 +1441,53 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
            alpha = max(alpha, edgeAA * v_alpha);
          }
 
-         // Crisp animated focus ring for Selected / Hovered / Hub nodes
+         // State 1: Selected / Hovered bright crisp focus ring
          if (v_state > 0.5 && v_state < 1.5) {
-           float pulseR = 0.68 + 0.04 * sin(u_time * 3.6);
+           float pulseR = 0.72 + 0.04 * sin(u_time * 3.8);
            float ring = exp(-pow((d - pulseR) * 20.0, 2.0));
-           vec3 ringCol = u_lightMode > 0.5 ? vec3(0.05, 0.45, 0.82) : vec3(0.88, 0.96, 1.0);
+           vec3 ringCol = u_lightMode > 0.5 ? vec3(0.04, 0.45, 0.84) : vec3(0.92, 0.98, 1.0);
+           col = mix(col, ringCol, ring * 0.95);
+           alpha = max(alpha, ring * 0.95 * v_alpha);
+         }
+
+         // State 4: กฎหมายที่เกี่ยวข้อง — Crisp Rotating Dashed Orbital Ring
+         if (v_state > 3.5 && v_state < 4.5) {
+           float ang = atan(p.y, p.x) + u_time * 0.55;
+           float dash = smoothstep(0.0, 0.25, sin(ang * 10.0));
+           float ring = exp(-pow((d - 0.68) * 22.0, 2.0)) * dash;
+           vec3 ringCol = u_lightMode > 0.5 ? vec3(0.26, 0.22, 0.80) : vec3(0.65, 0.70, 1.0);
+           col = mix(col, ringCol, ring * 0.90);
+           alpha = max(alpha, ring * 0.90 * v_alpha);
+         }
+
+         // State 5: มีการปรับปรุง (Amended) — Solid Crisp Solar-Gold Outer Ring
+         if (v_state > 4.5 && v_state < 5.5) {
+           float ring = exp(-pow((d - 0.66) * 21.0, 2.0));
+           vec3 ringCol = u_lightMode > 0.5 ? vec3(0.75, 0.52, 0.02) : vec3(1.0, 0.88, 0.30);
            col = mix(col, ringCol, ring * 0.92);
            alpha = max(alpha, ring * 0.92 * v_alpha);
+         }
+
+         // State 6: ต้องตรวจทาน (Needs Review) — Expanding Animated Radar Warning Beacon
+         if (v_state > 5.5 && v_state < 6.5) {
+           float wave = fract(u_time * 0.65);
+           float rWave = 0.48 + wave * 0.48;
+           float radar = exp(-pow((d - rWave) * 18.0, 2.0)) * (1.0 - wave);
+           float steady = exp(-pow((d - 0.62) * 22.0, 2.0)) * 0.75;
+           float totalR = clamp(radar + steady, 0.0, 1.0);
+           vec3 warnCol = u_lightMode > 0.5 ? vec3(0.86, 0.32, 0.04) : vec3(1.0, 0.62, 0.26);
+           col = mix(col, warnCol, totalR);
+           alpha = max(alpha, totalR * v_alpha);
+         }
+
+         // State 7: บทวิเคราะห์และคู่มือ (Guides) — 4-Point Diamond Star Flare
+         if (v_state > 6.5) {
+           float flare = exp(-abs(p.x) * 14.0 - abs(p.y) * 3.0) + exp(-abs(p.y) * 14.0 - abs(p.x) * 3.0);
+           float mask = smoothstep(0.95, 0.40, d);
+           float star = clamp(flare * 0.62 * mask, 0.0, 1.0);
+           vec3 starCol = u_lightMode > 0.5 ? vec3(0.58, 0.20, 0.88) : vec3(0.86, 0.72, 1.0);
+           col = mix(col, starCol, star);
+           alpha = max(alpha, star * v_alpha);
          }
 
          gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
@@ -1467,7 +1623,11 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
         n.vz -= n.z * pull;
         if (n._isHub) {
           const r = Math.hypot(n.x, n.y, n.z) || 1;
-          const dr = (225 - r) * 0.012;
+          const dr = (210 - r) * 0.012;
+          n.vx += (n.x / r) * dr; n.vy += (n.y / r) * dr; n.vz += (n.z / r) * dr;
+        } else if (n.doc_type === "กฎหมายที่เกี่ยวข้อง") {
+          const r = Math.hypot(n.x, n.y, n.z) || 1;
+          const dr = (268 - r) * 0.018;
           n.vx += (n.x / r) * dr; n.vy += (n.y / r) * dr; n.vz += (n.z / r) * dr;
         }
       } else {
@@ -1592,22 +1752,23 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
 
       const pa = a._p, pb = b._p;
       const isFocused = focusCenter && (e.source === focusCenter || e.target === focusCenter);
+      const isSpotEdge = activeSpotlight && (matchesSpotlight(a) || matchesSpotlight(b));
       const depthAvg = (pa.z + pb.z) * 0.5;
       const depthFade = is3D ? Math.max(0.20, Math.min(1.0, (440 - depthAvg) / 680)) : 1.0;
 
       let r = 0.22, g = 0.74, bl = 0.97, alpha = 0.20;
-      if (e.kind === "amends") { r = 0.92; g = 0.70; bl = 0.04; alpha = isFocused ? 0.95 : 0.52; }
-      else if (e.kind === "supersedes") { r = 0.94; g = 0.27; bl = 0.27; alpha = isFocused ? 0.95 : 0.56; }
+      if (e.kind === "amends") { r = 0.98; g = 0.80; bl = 0.08; alpha = (isFocused || isSpotEdge) ? 0.95 : 0.52; }
+      else if (e.kind === "supersedes") { r = 0.94; g = 0.27; bl = 0.27; alpha = (isFocused || isSpotEdge) ? 0.95 : 0.56; }
       else if (e.kind === "section") { r = 0.18; g = 0.83; bl = 0.75; alpha = isFocused ? 0.85 : (focusCenter ? 0.03 : 0.12); }
       else if (e.kind === "clause") { r = 0.96; g = 0.45; bl = 0.71; alpha = isFocused ? 0.85 : (focusCenter ? 0.025 : 0.10); }
       else if (e.kind === "topic") {
         r = isLight ? 0.35 : 0.42; g = isLight ? 0.48 : 0.58; bl = isLight ? 0.70 : 0.82;
         alpha = isFocused ? 0.65 : (focusCenter ? 0.035 : (deepXray ? 0.055 : 0.13));
       } else {
-        // related doc-to-doc synapse
         r = isLight ? 0.08 : 0.28; g = isLight ? 0.52 : 0.74; bl = isLight ? 0.84 : 0.98;
-        alpha = isFocused ? 0.92 : (focusCenter ? 0.045 : (deepXray ? 0.10 : 0.24));
+        alpha = (isFocused || isSpotEdge) ? 0.88 : (focusCenter ? 0.045 : (deepXray ? 0.10 : 0.24));
       }
+      if (activeSpotlight && !isSpotEdge && !isFocused) alpha *= 0.12;
       alpha *= depthFade;
       if (alpha < 0.014) continue;
 
@@ -1619,14 +1780,12 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
       for (let s = 1; s <= segs; s++) {
         const pt = quadAt(pa, cp, pb, s / segs);
         const nx = toNdcX(pt.x), ny = toNdcY(pt.y);
-        // Vertex 1
         lineVerts[lineFloatIdx++] = prevX;
         lineVerts[lineFloatIdx++] = prevY;
         lineVerts[lineFloatIdx++] = r;
         lineVerts[lineFloatIdx++] = g;
         lineVerts[lineFloatIdx++] = bl;
         lineVerts[lineFloatIdx++] = alpha;
-        // Vertex 2
         lineVerts[lineFloatIdx++] = nx;
         lineVerts[lineFloatIdx++] = ny;
         lineVerts[lineFloatIdx++] = r;
@@ -1663,11 +1822,14 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
       const isSel = (n.id === selectedId);
       const isHov = (n.id === hoveredId);
       const isMatch = !n._isHub && matchesFilter(n);
-      const dimmed = (!n._isHub && (searchQuery || filterType || filterTopic || filterYear) && !isMatch);
+      const isSpotHit = activeSpotlight ? matchesSpotlight(n) : true;
+      const dimmedByFilter = (!n._isHub && (searchQuery || filterType || filterTopic || filterYear) && !isMatch);
+      const dimmedBySpot = (activeSpotlight && !isSpotHit && !isSel && !isHov);
 
-      let alpha = dimmed ? 0.14 : (is3D ? Math.max(0.32, Math.min(1.0, (460 - p.z) / 560)) : 1.0);
-      if (focusCenter && !isSel && !isHov && !neighborhood) {
-        // Gently highlight direct neighbors when hovering/selecting
+      let alpha = dimmedBySpot ? 0.09 : (dimmedByFilter ? 0.14 : (is3D ? Math.max(0.36, Math.min(1.0, (470 - p.z) / 560)) : 1.0));
+      if (activeSpotlight && isSpotHit) alpha = 1.0;
+
+      if (focusCenter && !isSel && !isHov && !neighborhood && !activeSpotlight) {
         let isNeighbor = false;
         if (!n._isHub && nodesMap[focusCenter]) {
           const fc = nodesMap[focusCenter];
@@ -1675,13 +1837,22 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
               (fc.amended_by || []).includes(n.id) || (fc.supersedes || []).includes(n.id) ||
               (fc.superseded_by || []).includes(n.id)) isNeighbor = true;
         }
-        if (isNeighbor) alpha = Math.max(alpha, 0.95);
+        if (isNeighbor) alpha = Math.max(alpha, 0.96);
       }
 
-      const breathe = (isSel || isHov) ? (1.16 + 0.05 * Math.sin(clock * 4)) : 1.0;
+      const spotBoost = (activeSpotlight && isSpotHit) ? 1.24 : 1.0;
+      const breathe = (isSel || isHov) ? (1.16 + 0.05 * Math.sin(clock * 4)) : spotBoost;
       const rPx = Math.max(n._isMicro ? 2.6 : 3.6, n.radius * p.s * breathe);
-      // PointSize covers core + soft corona halo (core occupies 0.44 of radius -> diameter = rPx / 0.44 * 2)
-      const ptSize = Math.min(110, (rPx / 0.44) * 2.0) * viewDpr;
+      // PointSize covers core + orbital ring/radar wave (core occupies 0.42 of radius)
+      const ptSize = Math.min(120, (rPx / 0.42) * 2.0) * viewDpr;
+
+      let stateVal = 0.0;
+      if (isSel || isHov) stateVal = 1.0;
+      else if (n._isHub) stateVal = 2.0;
+      else if (hasNeedsReview(n)) stateVal = 6.0;
+      else if (n.status === "amended") stateVal = 5.0;
+      else if (n.doc_type === "กฎหมายที่เกี่ยวข้อง") stateVal = 4.0;
+      else if (n.doc_type === "บทวิเคราะห์และคู่มือ") stateVal = 7.0;
 
       orbVerts[orbFloatIdx++] = toNdcX(p.sx);
       orbVerts[orbFloatIdx++] = toNdcY(p.sy);
@@ -1690,7 +1861,7 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
       orbVerts[orbFloatIdx++] = n._rgb[1];
       orbVerts[orbFloatIdx++] = n._rgb[2];
       orbVerts[orbFloatIdx++] = alpha;
-      orbVerts[orbFloatIdx++] = (isSel || isHov) ? 1.0 : (n._isHub ? 2.0 : 0.0);
+      orbVerts[orbFloatIdx++] = stateVal;
     }
 
     // Build Bioluminescent Pulse Sparks Buffer
@@ -1832,22 +2003,24 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
 
       for (const n of frontFirst) {
         const p = n._p;
-        if (p.sx < 24 || p.sx > viewW - 24 || p.sy < 52 || p.sy > viewH - 64) continue;
+        if (p.sx < 24 || p.sx > viewW - 24 || p.sy < 52 || p.sy > viewH - 96) continue;
         const isSel = (n.id === selectedId);
         const isHov = (n.id === hoveredId);
+        const isSpotHit = activeSpotlight ? matchesSpotlight(n) : false;
         const isCore = n.doc_type === "พ.ร.บ." || n.doc_type === "บทวิเคราะห์และคู่มือ" || n.doc_type === "ระเบียบ";
         const isTopicHub = n._isHub && !n._isMicro;
 
         const wantLabel = isSel || isHov
-          || (isTopicHub && p.z < 110)
-          || (isCore && p.z < 130)
-          || (n._isMicro && deepXray && cam.zoom > 1.08 && p.z < 40 && n.degree >= 6)
-          || (!n._isHub && cam.zoom > 1.38 && p.z < 60 && matchesFilter(n));
+          || (activeSpotlight && isSpotHit)
+          || (!activeSpotlight && isTopicHub && p.z < 110)
+          || (!activeSpotlight && isCore && p.z < 130)
+          || (!activeSpotlight && n._isMicro && deepXray && cam.zoom > 1.08 && p.z < 40 && n.degree >= 6)
+          || (!activeSpotlight && !n._isHub && cam.zoom > 1.38 && p.z < 60 && matchesFilter(n));
         if (!wantLabel) continue;
 
         const rawLbl = n._isHub ? n.title : (n.title.length > 32 ? n.title.slice(0, 32) + "…" : n.title);
-        const fontSize = (isSel || isHov) ? 12 : (isTopicHub || isCore ? 11.2 : 10.5);
-        octx.font = `${(isSel || isHov || isTopicHub || isCore) ? "600" : "500"} ${fontSize}px "IBM Plex Sans Thai", "Inter", sans-serif`;
+        const fontSize = (isSel || isHov || isSpotHit) ? 11.8 : (isTopicHub || isCore ? 11.2 : 10.5);
+        octx.font = `${(isSel || isHov || isSpotHit || isTopicHub || isCore) ? "600" : "500"} ${fontSize}px "IBM Plex Sans Thai", "Inter", sans-serif`;
         const tw = octx.measureText(rawLbl).width;
         const rPx = Math.max(3, n.radius * p.s);
         const lx = p.sx;
@@ -1865,13 +2038,18 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
         }
         occupied.push({ x: bx, y: by, w: bw, h: bh });
 
-        const depthAl = (isSel || isHov) ? 1.0 : Math.max(0.42, Math.min(0.95, (380 - p.z) / 480));
+        const depthAl = (isSel || isHov || isSpotHit) ? 1.0 : Math.max(0.42, Math.min(0.95, (380 - p.z) / 480));
         octx.save();
         octx.globalAlpha = depthAl;
 
-        if (isSel || isHov || isTopicHub || isCore) {
+        if (isSel || isHov || isSpotHit || isTopicHub || isCore) {
           octx.fillStyle = pillBg;
-          octx.strokeStyle = isSel ? "#38bdf8" : pillBorder;
+          let bCol = pillBorder;
+          if (isSel) bCol = "#38bdf8";
+          else if (hasNeedsReview(n)) bCol = "rgba(251,146,60,0.65)";
+          else if (n.status === "amended") bCol = "rgba(250,204,21,0.55)";
+          else if (n.doc_type === "กฎหมายที่เกี่ยวข้อง") bCol = "rgba(129,140,248,0.55)";
+          octx.strokeStyle = bCol;
           octx.lineWidth = 1;
           const rr = 6;
           octx.beginPath();
@@ -1923,7 +2101,13 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
       return;
     }
     const color = docColor(hit);
-    hcKicker.innerHTML = `<span class="dot" style="background:${color};width:7px;height:7px;"></span><span>${escapeHtml(hit.doc_type)}</span>${hit.year_be ? `<span>· พ.ศ. ${hit.year_be}</span>` : ""}`;
+    let flagTag = "";
+    if (!hit._isHub) {
+      if (hasNeedsReview(hit)) flagTag = `<span class="flag-pill flag-review">⚠ ต้องตรวจทาน</span>`;
+      else if (hit.status === "amended") flagTag = `<span class="flag-pill flag-amended">◉ มีการปรับปรุง</span>`;
+      else if (hit.doc_type === "กฎหมายที่เกี่ยวข้อง") flagTag = `<span class="flag-pill flag-ext">◎ กฎหมายที่เกี่ยวข้อง</span>`;
+    }
+    hcKicker.innerHTML = `<span class="dot" style="background:${color};width:7px;height:7px;"></span><span>${escapeHtml(hit.doc_type)}</span>${hit.year_be ? `<span>· พ.ศ. ${hit.year_be}</span>` : ""}${flagTag}`;
     hcTitle.textContent = hit.title;
     const synCount = hit.degree || 0;
     hcMeta.textContent = hit._isHub
@@ -2207,6 +2391,20 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
     });
   }
 
+  // Spotlight Bar interactive click toggles
+  function setSpotlight(kind) {
+    activeSpotlight = (activeSpotlight === kind) ? null : kind;
+    document.querySelectorAll("#spotlightBar .spot-pill").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.spot === activeSpotlight);
+    });
+    if (activeSpotlight) {
+      targetCam.zoom = Math.min(targetCam.zoom, 0.90);
+    }
+  }
+  document.querySelectorAll("#spotlightBar .spot-pill").forEach(btn => {
+    btn.addEventListener("click", () => setSpotlight(btn.dataset.spot));
+  });
+
   // Global Keyboard Shortcuts
   window.addEventListener("keydown", e => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -2220,6 +2418,7 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
       if (document.getElementById("readerModal").classList.contains("open")) {
         document.getElementById("readerModal").classList.remove("open"); return;
       }
+      if (activeSpotlight) { setSpotlight(null); return; }
       if (uiHidden) { uiHidden = false; syncPanelClasses(); }
       return;
     }
@@ -2249,10 +2448,15 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
       const gn = gNodeById[d.id];
       const deg = gn ? gn.degree : 0;
       const col = docColor(d);
+      let badgeHtml = "";
+      if (hasNeedsReview(d)) badgeHtml = `<span class="flag-pill flag-review">⚠ ต้องตรวจ</span>`;
+      else if (d.status === "amended") badgeHtml = `<span class="flag-pill flag-amended">ปรับปรุง</span>`;
+      else if (d.doc_type === "กฎหมายที่เกี่ยวข้อง") badgeHtml = `<span class="flag-pill flag-ext">เกี่ยวเนื่อง</span>`;
       return `<div class="doc-item ${d.id === selectedId ? "selected" : ""}" data-id="${d.id}" style="--item-color:${col}">
         <div class="doc-item-title">${escapeHtml(d.title)}</div>
         <div class="doc-item-meta">
           <span class="meta-pill">${escapeHtml(d.doc_type)}</span>
+          ${badgeHtml}
           ${d.year_be ? `<span class="num">พ.ศ. ${d.year_be}</span>` : ""}
           <span class="mono" style="margin-left:auto;">${deg} syn</span>
         </div>
