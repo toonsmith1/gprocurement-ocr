@@ -332,6 +332,7 @@ table.catalog tr:hover { background: var(--card); cursor: pointer; }
         <button class="hud-btn" id="toggleDeepXray" title="สแกนสมองย่อย: แตกนิวรอนรายมาตราและรายข้อครบทุกไซแนปส์ (กด X)">🧬 Deep X-Ray</button>
         <button class="hud-btn" id="toggleInactive" title="แสดง/ซ่อนเอกสารที่ยกเลิกหรือถูกแทนที่แล้ว (ซ่อนเป็นค่าเริ่มต้น)">🔴 แสดงยกเลิก</button>
         <button class="hud-btn active" id="togglePulses" title="แสงสัญญาณประสาทวิ่งตามไซแนปส์">✨ สัญญาณ</button>
+        <button class="hud-btn active" id="toggleLabels" title="แสดง/ซ่อนตัวหนังสือชื่อนิวรอนบนกราฟ (กด L)">🏷️ ตัวหนังสือ</button>
         <button class="hud-btn" id="toggleLocal">🎯 Local</button>
         <button class="hud-btn" id="zoomIn" title="ซูมเข้า">＋</button>
         <button class="hud-btn" id="zoomOut" title="ซูมออก">－</button>
@@ -481,6 +482,7 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
     if (document.activeElement && (document.activeElement.tagName === "INPUT" || document.activeElement.tagName === "SELECT")) return;
     if (e.key === "h" || e.key === "H" || e.key === "f" || e.key === "F") toggleUiHidden();
     if (e.key === "x" || e.key === "X") setDeepXray(!deepXray);
+    if (e.key === "l" || e.key === "L") setShowLabels(!showLabels);
     if (e.key === "Escape") {
       if (document.getElementById("readerModal").classList.contains("open")) {
         document.getElementById("readerModal").classList.remove("open");
@@ -509,7 +511,7 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
 
   // View State
   let filterStatus = "all", filterType = "all", filterTopic = "all", filterYear = "all", searchQuery = "";
-  let is3D = true, autoOrbit = true, showHubs = true, deepXray = false, showInactive = false, showPulses = true, localOnly = false, selectedId = null;
+  let is3D = true, autoOrbit = true, showHubs = true, deepXray = false, showInactive = false, showPulses = true, showLabels = true, localOnly = false, selectedId = null;
 
   function isDocVisible(n) {
     if (!n || n._isHub) return false;
@@ -1211,8 +1213,8 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
         ctx.arc(p.sx, p.sy, mr, 0, Math.PI * 2);
         ctx.fillStyle = col;
         ctx.fill();
-        // Show micro-node label only when zoomed close in front hemisphere
-        if (p.s > 1.45 && (!is3D || p.z < -20)) {
+        // Show micro-node label only when labels enabled & zoomed close in front hemisphere
+        if (showLabels && p.s > 1.45 && (!is3D || p.z < -20)) {
           const fSize = Math.max(9.5, Math.min(11.5, 9.5 * p.s));
           ctx.font = `600 ${fSize.toFixed(1)}px Sarabun, sans-serif`;
           ctx.fillStyle = isLight ? "#0f172a" : "#cbd5e1";
@@ -1274,11 +1276,13 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
 
       // Labels: show for front-hemisphere topic hubs, selected, hovered, focused micro-neighbors, zoomed-in, or local neighborhood
       const showLabel =
-        isSel || isHov ||
-        (n._isMicro && isFocusNeighbor) ||
-        (localSet && inLocal) ||
-        (n._isHub && !n._isMicro && (!is3D || p.z < 120)) ||
-        (!n._isMicro && p.s > 1.25 && (!is3D || p.z < 40));
+        showLabels && (
+          isSel || isHov ||
+          (n._isMicro && isFocusNeighbor) ||
+          (localSet && inLocal) ||
+          (n._isHub && !n._isMicro && (!is3D || p.z < 120)) ||
+          (!n._isMicro && p.s > 1.25 && (!is3D || p.z < 40))
+        );
 
       if (showLabel) {
         const label = n._isHub ? n.title : (n.title.length > 34 ? n.title.slice(0, 32) + "…" : n.title);
@@ -1837,6 +1841,13 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
     simEnergy = 0.5;
     refreshModeHint();
   };
+  const toggleLabelsBtn = document.getElementById("toggleLabels");
+  function setShowLabels(on) {
+    showLabels = !!on;
+    toggleLabelsBtn.classList.toggle("active", showLabels);
+    toggleLabelsBtn.textContent = showLabels ? "🏷️ ตัวหนังสือ" : "🏷️ ซ่อนชื่อ";
+  }
+  toggleLabelsBtn.onclick = () => setShowLabels(!showLabels);
   document.getElementById("togglePulses").onclick = e => {
     showPulses = !showPulses; e.target.classList.toggle("active", showPulses);
   };
