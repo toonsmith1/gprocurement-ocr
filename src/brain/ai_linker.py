@@ -319,8 +319,8 @@ class AiLegalLinker:
 
         for neuron in neurons:
             # Cancelled stubs and custom analytical guides have no OCR body or have manual analysis; keep them lightweight & free ($0.00)
-            if neuron.status == "cancelled" or neuron.doc_type == "บทวิเคราะห์และคู่มือ" or not neuron.body_markdown.strip():
-                if not neuron.summary_1line:
+            if neuron.doc_type == "บทวิเคราะห์และคู่มือ" or not neuron.body_markdown.strip():
+                if neuron.status == "cancelled" and not neuron.summary_1line:
                     neuron.summary_1line = f"เอกสารถูกยกเลิกแล้ว ({neuron.cancelled_reason or 'ยกเลิก'})"
                 continue
 
@@ -328,6 +328,11 @@ class AiLegalLinker:
             if cached is not None:
                 self._apply_enrichment(neuron, cached, valid_ids)
                 from_cache += 1
+                continue
+
+            if neuron.status == "cancelled":
+                if not neuron.summary_1line:
+                    neuron.summary_1line = f"เอกสารถูกยกเลิกแล้ว ({neuron.cancelled_reason or 'ยกเลิก'})"
                 continue
 
             if self.config.no_ai:

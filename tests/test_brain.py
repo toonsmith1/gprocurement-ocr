@@ -651,6 +651,81 @@ class TestLegalLifecycleMechanisms(unittest.TestCase):
             )
             self.assertIsNone(_check_anti_shrink_guard(local_full, remote_dir, force_shrink=False))
 
+    def test_single_fiscal_year_implicit_cancellation(self) -> None:
+        from datetime import date
+        from src.brain.graph import apply_fiscal_year_expiry_rules, extract_scoped_fiscal_year_be
+        from src.brain.models import current_thai_fiscal_year_be
+
+        # Thai fiscal year rolls over on Oct 1
+        self.assertEqual(current_thai_fiscal_year_be(date(2026, 9, 30)), 2569)
+        self.assertEqual(current_thai_fiscal_year_be(date(2026, 10, 1)), 2570)
+        self.assertEqual(current_thai_fiscal_year_be(date(2026, 12, 25)), 2570)
+
+        def _mk(nid: str, title: str, doc_date: str = "", year_be: int = 2560, body: str = "", doc_type: str = "หนังสือเวียน") -> Neuron:
+            return Neuron(
+                id=nid, uuid=f"00000000-0000-0000-0000-{nid[-12:]:0>12}",
+                note_name=nid, title=title, category="เวียน_กวจ", doc_type=doc_type,
+                lang="th", status="active", doc_no="", doc_date=doc_date, year_be=year_be,
+                edition=None, source_url="", source_filename="", source_md_path="x.md",
+                pages=1, content_hash=nid, body_markdown=body,
+            )
+
+        # 1. Explicit FY 2569 in title -> < 2570 -> implicitly cancelled
+        n_2569 = _mk(
+            "CIR-2569-00000001",
+            "มาตรการเร่งรัดการใช้จ่ายเงินงบประมาณ ประจำปีงบประมาณ พ.ศ. 2569 (ใช้เฉพาะปี)",
+            doc_date="2025-10-08", year_be=2569,
+        )
+        # 2. Title mentions ระเบียบฯ พ.ศ. 2560 AND ประจำปีงบประมาณ พ.ศ. 2566 -> extracts 2566 (< 2570)
+        n_2566 = _mk(
+            "CIR-2560-00000002",
+            "ซ้อมความเข้าใจ... พ.ศ. 2560 กรณีการใช้งบประมาณรายจ่ายประจำปีงบประมาณ พ.ศ. 2566 ไปพลางก่อน (ใช้เฉพาะปี)",
+            doc_date="2023-09-08", year_be=2560,
+        )
+        # 3. No year in title, Thai digits FY 2565 in body -> extracts 2565 (< 2570)
+        n_body_2565 = _mk(
+            "CIR-2565-00000003",
+            "มาตรการเร่งรัดการเบิกจ่ายงบประมาณและการใช้จ่ายภาครัฐ (ใช้เฉพาะปี)",
+            doc_date="2022-02-11", year_be=2565,
+            body="มติ ครม. เรื่อง การติดตามเร่งรัดการเบิกจ่าย ประจำปีงบประมาณ พ.ศ. ๒๕๖๕",
+        )
+        # 4. No FY in title or body (even citing พ.ร.บ.วิธีการงบประมาณ พ.ศ. ๒๕๖๑) -> falls back to doc_date Thai FY (2019-11-22 -> FY 2563 < 2570)
+        n_date_2563 = _mk(
+            "CIR-2560-00000004",
+            "การอนุมัติยกเว้น... พ.ศ. 2560 (ใช้เฉพาะปี)",
+            doc_date="2019-11-22", year_be=2560,
+            body="ตามพระราชบัญญัติวิธีการงบประมาณ พ.ศ. ๒๕๖๑ มาตรา ๑๒ หลักเกณฑ์การใช้งบประมาณรายจ่ายประจำปีงบประมาณ พ.ศ. .... ไปพลางก่อน",
+        )
+        # 5. FY 2570 circular issued early in Aug 2026 -> stays active!
+        n_2570 = _mk(
+            "CIR-2570-00000005",
+            "มาตรการเร่งรัดการใช้จ่ายเงินงบประมาณ ประจำปีงบประมาณ พ.ศ. 2570 (ใช้เฉพาะปี)",
+            doc_date="2026-08-20", year_be=2569,
+        )
+        # 6. Regular circular WITHOUT ใช้เฉพาะปี in title (even if body cites one) -> stays active!
+        n_normal = _mk(
+            "CIR-2565-00000006",
+            "ซ้อมความเข้าใจแนวทางปฏิบัติการบริหารสัญญา",
+            doc_date="2022-05-01", year_be=2565,
+            body="อ้างถึง มาตรการเร่งรัดฯ ประจำปีงบประมาณ พ.ศ. 2565 (ใช้เฉพาะปี)",
+        )
+
+        self.assertEqual(extract_scoped_fiscal_year_be(n_2566.title, n_2566.doc_date, n_2566.body_markdown, n_2566.year_be), 2566)
+        self.assertEqual(extract_scoped_fiscal_year_be(n_body_2565.title, n_body_2565.doc_date, n_body_2565.body_markdown, n_body_2565.year_be), 2565)
+        self.assertEqual(extract_scoped_fiscal_year_be(n_date_2563.title, n_date_2563.doc_date, n_date_2563.body_markdown, n_date_2563.year_be), 2563)
+        self.assertEqual(extract_scoped_fiscal_year_be(n_2570.title, n_2570.doc_date, n_2570.body_markdown, n_2570.year_be), 2570)
+
+        expired = apply_fiscal_year_expiry_rules(
+            [n_2569, n_2566, n_body_2565, n_date_2563, n_2570, n_normal],
+            cutoff_fiscal_year_be=2570,
+        )
+        self.assertEqual(expired, 4)
+        for expired_n in (n_2569, n_2566, n_body_2565, n_date_2563):
+            self.assertEqual(expired_n.status, "cancelled")
+            self.assertIn("ยกเลิกโดยปริยาย", expired_n.cancelled_reason)
+        self.assertEqual(n_2570.status, "active")
+        self.assertEqual(n_normal.status, "active")
+
 
 if __name__ == "__main__":
     unittest.main()

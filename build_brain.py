@@ -37,7 +37,7 @@ from src.brain.graph import (
     load_neurons_from_project,
     resolve_bidirectional_synapses,
 )
-from src.brain.models import BrainConfig
+from src.brain.models import BrainConfig, default_fiscal_year_cutoff_be
 from src.brain.vault_writer import write_vault
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -175,6 +175,12 @@ def build_config(args: argparse.Namespace) -> BrainConfig:
     except ValueError:
         llm_delay = 1.5
 
+    raw_fy_cutoff = os.getenv("FISCAL_YEAR_CUTOFF_BE", "").strip()
+    try:
+        fiscal_year_cutoff_be = int(raw_fy_cutoff) if raw_fy_cutoff else default_fiscal_year_cutoff_be()
+    except ValueError:
+        fiscal_year_cutoff_be = default_fiscal_year_cutoff_be()
+
     return BrainConfig(
         project_root=PROJECT_ROOT,
         output_dir=output_dir,
@@ -197,6 +203,7 @@ def build_config(args: argparse.Namespace) -> BrainConfig:
         no_ai=args.no_ai,
         force_ai=args.force_ai,
         limit=args.limit,
+        fiscal_year_cutoff_be=fiscal_year_cutoff_be,
     )
 
 

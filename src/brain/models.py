@@ -6,6 +6,7 @@ import os
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -120,6 +121,22 @@ def write_text_atomic(path: Path, content: str) -> None:
     os.replace(tmp, path)
 
 
+DEFAULT_MIN_FISCAL_YEAR_CUTOFF_BE = 2570
+
+
+def current_thai_fiscal_year_be(today: Optional[date] = None) -> int:
+    """Return Thailand's current fiscal year in Buddhist Era (Oct 1 starts next FY)."""
+    if today is None:
+        bkk = timezone(timedelta(hours=7))
+        today = datetime.now(bkk).date()
+    return today.year + 544 if today.month >= 10 else today.year + 543
+
+
+def default_fiscal_year_cutoff_be(today: Optional[date] = None) -> int:
+    """Default cutoff FY (BE) below which '(ใช้เฉพาะปี)' circulars are implicitly cancelled."""
+    return max(DEFAULT_MIN_FISCAL_YEAR_CUTOFF_BE, current_thai_fiscal_year_be(today))
+
+
 @dataclass
 class BrainConfig:
     project_root: Path
@@ -141,6 +158,7 @@ class BrainConfig:
     no_ai: bool = False
     force_ai: bool = False
     limit: Optional[int] = None
+    fiscal_year_cutoff_be: int = field(default_factory=default_fiscal_year_cutoff_be)
 
     def __post_init__(self) -> None:
         if self.overrides_file is None:

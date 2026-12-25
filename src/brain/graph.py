@@ -394,6 +394,9 @@ def load_neurons_from_project(config: BrainConfig) -> List[Neuron]:
             neurons.append(g_neuron)
             by_uuid[uuid] = g_neuron
 
+    # Apply automatic implicit-cancellation rule for single-fiscal-year ('ใช้เฉพาะปี') circulars
+    apply_fiscal_year_expiry_rules(neurons, cutoff_fiscal_year_be=config.fiscal_year_cutoff_be)
+
     # Sort deterministically: active first, Thai before English, newest year first
     neurons.sort(
         key=lambda n: (
@@ -404,6 +407,95 @@ def load_neurons_from_project(config: BrainConfig) -> List[Neuron]:
         )
     )
     return neurons
+
+
+_SINGLE_YEAR_ONLY_RE = re.compile(r"ใช้เฉพาะ\s*ปี")
+_SCOPED_FY_RE = re.compile(
+    r"(?:(?:ประจำ)?ปีงบประมาณ|เงินงบประมาณ|งบประมาณรายจ่าย(?:ประจำปี)?|สำหรับปี)\s*(?:พ\.ศ\.?\s*)?(2[56]\d{2})"
+)
+_ISO_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})")
+
+
+def extract_scoped_fiscal_year_be(
+    title: str,
+    doc_date: str = "",
+    body: str = "",
+    fallback_year_be: Optional[int] = None,
+) -> Optional[int]:
+    """Determine the target Thai fiscal year (BE) of a single-year ('ใช้เฉพาะปี') circular.
+
+    Priority:
+      1. Explicit fiscal/budget year in title (e.g. 'ประจำปีงบประมาณ พ.ศ. 2569', 'เงินงบประมาณ พ.ศ. 2567')
+      2. Explicit fiscal/budget year in the opening text of the document body
+      3. Thai fiscal year derived from doc_date (Oct-Dec -> year_ad + 544; Jan-Sep -> year_ad + 543)
+      4. Fallback to fallback_year_be
+    """
+    from .models import thai_to_arabic_digits
+
+    norm_title = thai_to_arabic_digits(title or "")
+    title_years = [int(m.group(1)) for m in _SCOPED_FY_RE.finditer(norm_title)]
+    if title_years:
+        return max(title_years)
+
+    if body:
+        norm_head = thai_to_arabic_digits(body[:2000])
+        body_years = [int(m.group(1)) for m in _SCOPED_FY_RE.finditer(norm_head)]
+        if body_years:
+            return max(body_years)
+
+    m_date = _ISO_DATE_RE.match((doc_date or "").strip())
+    if m_date:
+        year_ad = int(m_date.group(1))
+        month = int(m_date.group(2))
+        if 1900 <= year_ad <= 2200 and 1 <= month <= 12:
+            return year_ad + 544 if month >= 10 else year_ad + 543
+
+    if fallback_year_be and 2500 <= fallback_year_be <= 2699:
+        return fallback_year_be
+    return None
+
+
+def apply_fiscal_year_expiry_rules(
+    neurons: List[Neuron],
+    cutoff_fiscal_year_be: int = 2570,
+) -> int:
+    """Implicitly cancel single-fiscal-year ('ใช้เฉพาะปี') documents scoped before cutoff_fiscal_year_be.
+
+    Preserves full OCR body text for historical contract audit and leaves manual overrides
+    in state/legal_overrides.yaml with highest precedence (applied later in build_brain.py).
+    """
+    expired_count = 0
+    for n in neurons:
+        if n.status in {"cancelled", "superseded"}:
+            continue
+        if n.doc_type in {"บทวิเคราะห์และคู่มือ", "กฎหมายที่เกี่ยวข้อง", "พ.ร.บ."}:
+            continue
+        if not _SINGLE_YEAR_ONLY_RE.search(n.title or ""):
+            continue
+
+        fy = extract_scoped_fiscal_year_be(
+            title=n.title,
+            doc_date=n.doc_date,
+            body=n.body_markdown,
+            fallback_year_be=n.year_be,
+        )
+        if fy is not None and fy < cutoff_fiscal_year_be:
+            n.status = "cancelled"
+            n.cancelled_reason = (
+                f"ยกเลิกโดยปริยาย (หนังสือใช้เฉพาะปีงบประมาณ พ.ศ. {fy} "
+                f"ซึ่งน้อยกว่าปีงบประมาณ พ.ศ. {cutoff_fiscal_year_be})"
+            )
+            if not n.summary_1line:
+                n.summary_1line = f"ยกเลิกโดยปริยาย — หนังสือใช้เฉพาะปีงบประมาณ พ.ศ. {fy}"
+            expired_count += 1
+
+    if expired_count:
+        logger.info(
+            "Implicitly cancelled %d single-fiscal-year ('ใช้เฉพาะปี') neuron(s) with FY < %d",
+            expired_count,
+            cutoff_fiscal_year_be,
+        )
+    return expired_count
 
 
 _FULL_REPEAL_RE = re.compile(
@@ -1012,7 +1104,7 @@ def apply_legal_overrides(neurons: List[Neuron], overrides_file: Optional[Path])
         reason = str(spec.get("reason") or "").strip()
         if reason:
             neuron.override_reason = reason
-            if spec.get("status") in {"cancelled", "superseded"} and not neuron.cancelled_reason:
+            if spec.get("status") in {"cancelled", "superseded"}:
                 neuron.cancelled_reason = reason
 
         if spec.get("effective_date"):
