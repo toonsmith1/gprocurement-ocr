@@ -345,6 +345,17 @@ def load_neurons_from_project(config: BrainConfig) -> List[Neuron]:
             if not sections:
                 sections = extract_sections(f"{title}\n{body}", doc_type=doc_type, title=title, category=category)
 
+            raw_clauses = meta.get("cites_clauses") or []
+            if isinstance(raw_clauses, str):
+                raw_clauses = [raw_clauses]
+            clauses: List[str] = []
+            for c in raw_clauses:
+                clean_c = str(c).strip().strip("[]").replace("_", " ").strip()
+                if clean_c:
+                    clauses.append(clean_c)
+            if not clauses:
+                clauses = extract_clauses(f"{title}\n{body}", "หนังสือเวียน")
+
             raw_related = meta.get("related") or meta.get("related_laws") or []
             if isinstance(raw_related, str):
                 raw_related = [raw_related]
@@ -389,6 +400,7 @@ def load_neurons_from_project(config: BrainConfig) -> List[Neuron]:
                 summary_1line=summary_1line,
                 topics=topics,
                 cites_sections=sections,
+                cites_clauses=clauses,
                 related=resolved_related,
             )
             neurons.append(g_neuron)
