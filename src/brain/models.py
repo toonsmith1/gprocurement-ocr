@@ -159,6 +159,7 @@ class BrainConfig:
     force_ai: bool = False
     limit: Optional[int] = None
     fiscal_year_cutoff_be: int = field(default_factory=default_fiscal_year_cutoff_be)
+    ignore_english_translations: bool = True
 
     def __post_init__(self) -> None:
         if self.overrides_file is None:

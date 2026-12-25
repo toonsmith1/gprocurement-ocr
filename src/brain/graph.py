@@ -975,22 +975,22 @@ def resolve_bidirectional_synapses(neurons: List[Neuron]) -> None:
 def apply_ignore_and_redirect_overrides(
     neurons: List[Neuron],
     overrides_file: Optional[Path],
+    *,
+    ignore_english_translations: bool = False,
 ) -> Tuple[List[Neuron], int]:
-    """Remove neurons marked `ignore: true` in legal_overrides.yaml and optionally redirect all their links.
+    """Remove neurons marked `ignore: true` in legal_overrides.yaml (and optionally all non-Thai translations)
+    and redirect all their links when configured.
 
     Must run after AI enrichment (so cached links are populated) and before resolve_bidirectional_synapses.
     """
-    if overrides_file is None or not overrides_file.exists():
-        return neurons, 0
-    try:
-        raw = yaml.safe_load(overrides_file.read_text(encoding="utf-8")) or {}
-    except (yaml.YAMLError, OSError) as exc:
-        logger.warning("Failed reading legal overrides %s: %s", overrides_file, exc)
-        return neurons, 0
-
-    overrides_map = raw.get("overrides") if isinstance(raw, dict) else None
-    if not isinstance(overrides_map, dict) or not overrides_map:
-        return neurons, 0
+    overrides_map: Dict[str, Any] = {}
+    if overrides_file is not None and overrides_file.exists():
+        try:
+            raw = yaml.safe_load(overrides_file.read_text(encoding="utf-8")) or {}
+            if isinstance(raw, dict) and isinstance(raw.get("overrides"), dict):
+                overrides_map = raw["overrides"]
+        except (yaml.YAMLError, OSError) as exc:
+            logger.warning("Failed reading legal overrides %s: %s", overrides_file, exc)
 
     by_id: Dict[str, Neuron] = {n.id: n for n in neurons}
     by_uuid: Dict[str, Neuron] = {n.uuid.lower(): n for n in neurons}
@@ -1014,6 +1014,13 @@ def apply_ignore_and_redirect_overrides(
             tgt = _resolve_ref(redir_ref)
             if tgt is not None and tgt.id != neuron.id:
                 redirect_map[neuron.id] = tgt.id
+
+    auto_en_ignored = 0
+    if ignore_english_translations:
+        for n in neurons:
+            if n.lang != "th" and n.id not in ignored_ids:
+                ignored_ids.add(n.id)
+                auto_en_ignored += 1
 
     if not ignored_ids:
         return neurons, 0

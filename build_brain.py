@@ -181,6 +181,8 @@ def build_config(args: argparse.Namespace) -> BrainConfig:
     except ValueError:
         fiscal_year_cutoff_be = default_fiscal_year_cutoff_be()
 
+    ignore_en = os.getenv("IGNORE_EN_TRANSLATIONS", "true").strip().lower() not in {"0", "false", "no", "off"}
+
     return BrainConfig(
         project_root=PROJECT_ROOT,
         output_dir=output_dir,
@@ -204,6 +206,7 @@ def build_config(args: argparse.Namespace) -> BrainConfig:
         force_ai=args.force_ai,
         limit=args.limit,
         fiscal_year_cutoff_be=fiscal_year_cutoff_be,
+        ignore_english_translations=ignore_en,
     )
 
 
@@ -237,7 +240,11 @@ def run(argv: Optional[List[str]] = None) -> int:
         logger.error("%s", exc)
         return 2
 
-    neurons, ignored_count = apply_ignore_and_redirect_overrides(neurons, config.overrides_file)
+    neurons, ignored_count = apply_ignore_and_redirect_overrides(
+        neurons,
+        config.overrides_file,
+        ignore_english_translations=config.ignore_english_translations,
+    )
     discover_deterministic_synapses(neurons)
     resolve_bidirectional_synapses(neurons)
     overrides_applied = apply_legal_overrides(neurons, config.overrides_file)

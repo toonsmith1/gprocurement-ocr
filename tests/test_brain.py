@@ -726,6 +726,31 @@ class TestLegalLifecycleMechanisms(unittest.TestCase):
         self.assertEqual(n_2570.status, "active")
         self.assertEqual(n_normal.status, "active")
 
+    def test_ignore_english_translations_auto_filter(self) -> None:
+        from src.brain.graph import apply_ignore_and_redirect_overrides
+
+        n_th = Neuron(
+            id="ACT-2560-11111111", uuid="11111111-0000-0000-0000-000000000001",
+            note_name="พ.ร.บ. 2560", title="พระราชบัญญัติการจัดซื้อจัดจ้างฯ พ.ศ. 2560",
+            category="พระราชบัญญัติ", doc_type="พ.ร.บ.", lang="th", status="active",
+            doc_no="", doc_date="", year_be=2560, edition=None, source_url="",
+            source_filename="", source_md_path="th.md", pages=10, content_hash="th1", body_markdown="มาตรา 56",
+        )
+        n_en = Neuron(
+            id="ACT-2560-22222222", uuid="22222222-0000-0000-0000-000000000002",
+            note_name="Public Procurement Act EN", title="PUBLIC PROCUREMENT ACT B.E. 2560 - Tentative Translation",
+            category="พระราชบัญญัติ", doc_type="พ.ร.บ.", lang="en", status="active",
+            doc_no="", doc_date="", year_be=2560, edition=None, source_url="",
+            source_filename="", source_md_path="en.md", pages=10, content_hash="en1", body_markdown="Section 56",
+        )
+        kept, ignored_cnt = apply_ignore_and_redirect_overrides(
+            [n_th, n_en],
+            overrides_file=None,
+            ignore_english_translations=True,
+        )
+        self.assertEqual(ignored_cnt, 1)
+        self.assertEqual([n.id for n in kept], ["ACT-2560-11111111"])
+
 
 if __name__ == "__main__":
     unittest.main()

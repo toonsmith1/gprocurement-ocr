@@ -72,6 +72,8 @@ def cmd_next(limit: int, out_path: Optional[Path], output_dir: Optional[Path]) -
         n
         for n in neurons
         if n.status != "cancelled"
+        and n.lang == "th"
+        and n.doc_type != "บทวิเคราะห์และคู่มือ"
         and n.body_markdown.strip()
         and cache.get(n.uuid, n.content_hash) is None
     ]
