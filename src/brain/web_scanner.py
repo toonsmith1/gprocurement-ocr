@@ -226,6 +226,16 @@ select.ctrl {
 .b-superseded, .b-cancelled { background: rgba(239,68,68,0.18); color: var(--red); border: 1px solid rgba(239,68,68,0.4); }
 .b-warn { background: rgba(249,115,22,0.18); color: var(--orange); border: 1px solid rgba(249,115,22,0.4); }
 .b-hub { background: rgba(59,130,246,0.18); color: var(--accent); border: 1px solid rgba(59,130,246,0.4); }
+.b-sec { background: rgba(45,212,191,0.18); color: #2dd4bf; border: 1px solid rgba(45,212,191,0.45); }
+.b-clause { background: rgba(244,114,182,0.18); color: #f472b6; border: 1px solid rgba(244,114,182,0.45); }
+.hud-btn.xray-active {
+  background: linear-gradient(135deg, rgba(20,184,166,0.34), rgba(56,189,248,0.28));
+  border-color: #2dd4bf; color: #ccfbf1;
+  box-shadow: 0 0 14px rgba(45,212,191,0.45);
+}
+body.light .hud-btn.xray-active { color: #0f766e; background: rgba(20,184,166,0.18); }
+.xray-only { display: none !important; }
+.app.deep-xray .xray-only { display: inline-flex !important; }
 .alert-box { padding: 9px 11px; border-radius: 8px; margin: 10px 0; font-size: 12.5px; line-height: 1.5; }
 .alert-danger { background: rgba(239,68,68,0.14); border-left: 4px solid var(--red); }
 .alert-caution { background: rgba(249,115,22,0.14); border-left: 4px solid var(--orange); }
@@ -319,6 +329,7 @@ table.catalog tr:hover { background: var(--card); cursor: pointer; }
         <button class="hud-btn active" id="toggle3D" title="สลับโหมดหมุน 3D Hologram / 2D แบน">🧊 โหมด 3D</button>
         <button class="hud-btn active" id="toggleOrbit" title="หมุนทรงกลมสมองอัตโนมัติ">🌀 หมุนอัตโนมัติ</button>
         <button class="hud-btn active" id="toggleHubs">🔵 Hubs</button>
+        <button class="hud-btn" id="toggleDeepXray" title="สแกนสมองย่อย: แตกนิวรอนรายมาตราและรายข้อครบทุกไซแนปส์ (กด X)">🧬 Deep X-Ray</button>
         <button class="hud-btn" id="toggleInactive" title="แสดง/ซ่อนเอกสารที่ยกเลิกหรือถูกแทนที่แล้ว (ซ่อนเป็นค่าเริ่มต้น)">🔴 แสดงยกเลิก</button>
         <button class="hud-btn active" id="togglePulses" title="แสงสัญญาณประสาทวิ่งตามไซแนปส์">✨ สัญญาณ</button>
         <button class="hud-btn" id="toggleLocal">🎯 Local</button>
@@ -333,13 +344,15 @@ table.catalog tr:hover { background: var(--card); cursor: pointer; }
 
       <div class="legend">
         <span><i class="dot" style="background:var(--blue);box-shadow:0 0 6px var(--blue)"></i> Topic Hub</span>
+        <span class="xray-only"><i class="dot" style="background:#2dd4bf;box-shadow:0 0 6px #2dd4bf"></i> มาตรา (Section)</span>
+        <span class="xray-only"><i class="dot" style="background:#f472b6;box-shadow:0 0 6px #f472b6"></i> ข้อระเบียบ (Clause)</span>
         <span><i class="dot" style="background:var(--purple);box-shadow:0 0 6px var(--purple)"></i> บทวิเคราะห์และคู่มือ</span>
         <span><i class="dot" style="background:var(--green);box-shadow:0 0 6px var(--green)"></i> Active</span>
         <span><i class="dot" style="background:#06b6d4;box-shadow:0 0 6px #06b6d4"></i> กฎหมายที่เกี่ยวข้อง</span>
         <span><i class="dot" style="background:var(--amber);box-shadow:0 0 6px var(--amber)"></i> Amended</span>
         <span><i class="dot" style="background:var(--orange);box-shadow:0 0 6px var(--orange)"></i> Needs Review</span>
         <span><i class="dot" style="background:var(--red);box-shadow:0 0 6px var(--red)"></i> Cancelled/Superseded</span>
-        <span class="hint-tag" id="modeHint">🖱️ ลากเมาส์หมุน 3D 360° · ดับเบิลคลิก/กด H ซ่อนเมนูทั้งหมด</span>
+        <span class="hint-tag" id="modeHint">🖱️ ลากเมาส์หมุน 3D 360° · กด X เปิด Deep X-Ray · กด H ซ่อนเมนู</span>
       </div>
     </section>
 
@@ -467,6 +480,7 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
   window.addEventListener("keydown", e => {
     if (document.activeElement && (document.activeElement.tagName === "INPUT" || document.activeElement.tagName === "SELECT")) return;
     if (e.key === "h" || e.key === "H" || e.key === "f" || e.key === "F") toggleUiHidden();
+    if (e.key === "x" || e.key === "X") setDeepXray(!deepXray);
     if (e.key === "Escape") {
       if (document.getElementById("readerModal").classList.contains("open")) {
         document.getElementById("readerModal").classList.remove("open");
@@ -495,16 +509,29 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
 
   // View State
   let filterStatus = "all", filterType = "all", filterTopic = "all", filterYear = "all", searchQuery = "";
-  let is3D = true, autoOrbit = true, showHubs = true, showInactive = false, showPulses = true, localOnly = false, selectedId = null;
+  let is3D = true, autoOrbit = true, showHubs = true, deepXray = false, showInactive = false, showPulses = true, localOnly = false, selectedId = null;
+
+  function isDocVisible(n) {
+    if (!n || n._isHub) return false;
+    if (!showInactive && (n.status === "cancelled" || n.status === "superseded")) return false;
+    return true;
+  }
 
   function isNodeVisible(n) {
     if (!n) return false;
+    if (n._isMicro) {
+      if (!deepXray) return false;
+      if (!showInactive && n._activeDocCount === 0) return false;
+      return true;
+    }
     if (!showHubs && n._isHub) return false;
     if (!showInactive && !n._isHub && (n.status === "cancelled" || n.status === "superseded")) return false;
     return true;
   }
 
   function docColor(d) {
+    if (d._hubKind === "section") return "#2dd4bf";
+    if (d._hubKind === "clause") return "#f472b6";
     if (d._isHub) return "#3b82f6";
     if (d.doc_type === "บทวิเคราะห์และคู่มือ") return "#a855f7";
     if (d.status === "cancelled" || d.status === "superseded") return "#ef4444";
@@ -543,10 +570,10 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
     return true;
   }
 
-  // Build 3D Spherical Neural Network Model (Fibonacci Sphere for Hubs + 3D Orbiting Neurons)
-  let gNodes = [], gEdges = [], gNodeById = {}, pulses = [];
+  // Build 3D Spherical Neural Network Model (Topic Hubs + Docs + Deep X-Ray Section/Clause Micro-Cortex)
+  let gNodes = [], gEdges = [], gNodeById = {}, pulses = [], microPulses = [], clauseBuckets = {};
   function buildGraphModel() {
-    gNodes = []; gEdges = []; gNodeById = {}; pulses = [];
+    gNodes = []; gEdges = []; gNodeById = {}; pulses = []; microPulses = []; clauseBuckets = {};
     const hubNames = Object.keys((graphData.hubs || {}).topics || {});
     const goldenAngle = Math.PI * (3 - Math.sqrt(5));
 
@@ -558,6 +585,8 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
       const hn = {
         id: `HUB::${topic}`,
         _isHub: true,
+        _isMicro: false,
+        _hubKind: "topic",
         title: topic,
         doc_type: "Topic Hub",
         x: Math.cos(theta) * rSlice * R,
@@ -585,6 +614,8 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
       const node = {
         ...d,
         _isHub: false,
+        _isMicro: false,
+        _hubKind: null,
         x: bx + Math.cos(phi) * sinT * spread,
         y: by + cosT * spread,
         z: bz + Math.sin(phi) * sinT * spread,
@@ -597,23 +628,127 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
       gNodeById[node.id] = node;
     });
 
+    // Helper: position micro-node near centroid of its connected docs projected onto cortical shell
+    function placeMicroOnShell(docIds, idx, total, shellR) {
+      let cx = 0, cy = 0, cz = 0, cnt = 0;
+      docIds.forEach(did => {
+        const dn = gNodeById[did];
+        if (dn) { cx += dn.x; cy += dn.y; cz += dn.z; cnt++; }
+      });
+      const phi = goldenAngle * (idx + 31);
+      const yNorm = 1 - (idx / Math.max(1, total - 1)) * 2;
+      const rSlice = Math.sqrt(Math.max(0, 1 - yNorm * yNorm));
+      const jx = Math.cos(phi) * rSlice;
+      const jy = yNorm;
+      const jz = Math.sin(phi) * rSlice;
+      if (cnt > 0) {
+        cx /= cnt; cy /= cnt; cz /= cnt;
+        const mag = Math.hypot(cx, cy, cz) || 1;
+        // Blend document-lobe direction (70%) + golden-sphere spread (30%) for crisp constellations
+        let vx = (cx / mag) * 0.72 + jx * 0.28;
+        let vy = (cy / mag) * 0.72 + jy * 0.28;
+        let vz = (cz / mag) * 0.72 + jz * 0.28;
+        const vm = Math.hypot(vx, vy, vz) || 1;
+        return { x: (vx / vm) * shellR, y: (vy / vm) * shellR, z: (vz / vm) * shellR };
+      }
+      return { x: jx * shellR, y: jy * shellR, z: jz * shellR };
+    }
+
+    // Deep X-Ray Layer 1: All Section Micro-Nodes (00_MOC/มาตรา/)
+    const secEntries = Object.entries((graphData.hubs || {}).sections || {});
+    secEntries.forEach(([secName, bucket], idx) => {
+      const activeIds = (bucket.active || []).filter(id => gNodeById[id]);
+      const inactiveIds = (bucket.inactive || []).filter(id => gNodeById[id]);
+      const allIds = [...activeIds, ...inactiveIds];
+      if (!allIds.length) return;
+      const shellR = 278 + (idx % 5) * 14;
+      const pos = placeMicroOnShell(allIds, idx, secEntries.length, shellR);
+      const sn = {
+        id: `SEC::${secName}`,
+        _isHub: true,
+        _isMicro: true,
+        _hubKind: "section",
+        _shellR: shellR,
+        _docIds: allIds,
+        _activeDocCount: activeIds.length,
+        title: secName,
+        doc_type: "มาตรา (Section)",
+        x: pos.x, y: pos.y, z: pos.z,
+        vx: 0, vy: 0, vz: 0,
+        radius: Math.min(8.2, 3.0 + Math.sqrt(allIds.length) * 0.9),
+        degree: 0,
+        _p: { sx: 0, sy: 0, z: 0, s: 1 },
+      };
+      gNodes.push(sn);
+      gNodeById[sn.id] = sn;
+    });
+
+    // Deep X-Ray Layer 2: Shared Regulation Clause Micro-Nodes (ข้อ >= 4 cited by >= 2 docs)
+    const rawClauses = {};
+    allDocs.forEach(d => {
+      (d.cites_clauses || []).forEach(cl => {
+        const m = String(cl).match(/ข้อ\s*(\d+)/);
+        if (!m || parseInt(m[1], 10) < 4) return;
+        if (!rawClauses[cl]) rawClauses[cl] = { active: [], inactive: [] };
+        if (d.status === "cancelled" || d.status === "superseded") rawClauses[cl].inactive.push(d.id);
+        else rawClauses[cl].active.push(d.id);
+      });
+    });
+    const clauseEntries = Object.entries(rawClauses).filter(([, b]) => (b.active.length + b.inactive.length) >= 2);
+    clauseEntries.forEach(([clName, bucket], idx) => {
+      clauseBuckets[clName] = bucket;
+      const allIds = [...bucket.active, ...bucket.inactive];
+      const shellR = 316 + (idx % 4) * 12;
+      const pos = placeMicroOnShell(allIds, idx, clauseEntries.length, shellR);
+      const cn = {
+        id: `CL::${clName}`,
+        _isHub: true,
+        _isMicro: true,
+        _hubKind: "clause",
+        _shellR: shellR,
+        _docIds: allIds,
+        _activeDocCount: bucket.active.length,
+        title: clName,
+        doc_type: "ข้อระเบียบ (Clause)",
+        x: pos.x, y: pos.y, z: pos.z,
+        vx: 0, vy: 0, vz: 0,
+        radius: Math.min(7.5, 2.8 + Math.sqrt(allIds.length) * 0.85),
+        degree: 0,
+        _p: { sx: 0, sy: 0, z: 0, s: 1 },
+      };
+      gNodes.push(cn);
+      gNodeById[cn.id] = cn;
+    });
+
     const seenEdge = new Set();
+    let microEdgeIdx = 0;
     function addEdge(src, tgt, kind) {
       if (!gNodeById[src] || !gNodeById[tgt] || src === tgt) return;
       const key = `${src}->${tgt}:${kind}`;
       if (seenEdge.has(key)) return;
       seenEdge.add(key);
       const curveSign = ((src.charCodeAt(0) + tgt.charCodeAt(tgt.length - 1)) % 2 === 0) ? 1 : -1;
-      const edge = { source: src, target: tgt, kind, curveSign };
+      const isMicroEdge = (kind === "section" || kind === "clause");
+      const edge = { source: src, target: tgt, kind, curveSign, _isMicro: isMicroEdge };
       gEdges.push(edge);
       gNodeById[src].degree++;
       gNodeById[tgt].degree++;
-      if (kind !== "topic") {
+      if (!isMicroEdge && kind !== "topic") {
         pulses.push({
           edge,
           t: Math.random(),
           speed: kind === "supersedes" ? 0.0068 : (kind === "amends" ? 0.0054 : 0.0038),
         });
+      } else if (isMicroEdge) {
+        microEdgeIdx++;
+        // Sample ambient micro-pulses (~140) for silky 60 FPS cortex sparkle
+        if (microEdgeIdx % 11 === 0) {
+          microPulses.push({
+            edge,
+            t: Math.random(),
+            speed: kind === "section" ? 0.0046 : 0.0052,
+          });
+        }
       }
     }
 
@@ -624,9 +759,22 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
       (d.topics || []).forEach(t => addEdge(d.id, `HUB::${t}`, "topic"));
     });
 
+    secEntries.forEach(([secName, bucket]) => {
+      const sid = `SEC::${secName}`;
+      if (!gNodeById[sid]) return;
+      [...(bucket.active || []), ...(bucket.inactive || [])].forEach(did => addEdge(did, sid, "section"));
+    });
+
+    clauseEntries.forEach(([clName, bucket]) => {
+      const cid = `CL::${clName}`;
+      if (!gNodeById[cid]) return;
+      [...bucket.active, ...bucket.inactive].forEach(did => addEdge(did, cid, "clause"));
+    });
+
     gNodes.forEach(n => {
+      if (n._isMicro) return;
       if (n._isHub) n.radius = Math.min(19, 10 + Math.sqrt(n.degree) * 2.0);
-      else if (n.degree > 4) n.radius = Math.min(16, n.radius + Math.sqrt(n.degree - 4) * 0.85);
+      else if (n.degree > 4) n.radius = Math.min(16, n.radius + Math.sqrt(n.degree - 4) * 0.55);
     });
   }
   buildGraphModel();
@@ -697,10 +845,13 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
   function stepPhysics() {
     if (simEnergy < 0.008 && !draggingNode) return;
     const activeNodes = gNodes.filter(isNodeVisible);
-    for (let i = 0; i < activeNodes.length; i++) {
-      const a = activeNodes[i];
-      for (let j = i + 1; j < activeNodes.length; j++) {
-        const b = activeNodes[j];
+    const coreNodes = activeNodes.filter(n => !n._isMicro);
+    const microNodes = activeNodes.filter(n => n._isMicro);
+
+    for (let i = 0; i < coreNodes.length; i++) {
+      const a = coreNodes[i];
+      for (let j = i + 1; j < coreNodes.length; j++) {
+        const b = coreNodes[j];
         const dx = b.x - a.x, dy = b.y - a.y, dz = is3D ? (b.z - a.z) : 0;
         const dist2 = dx * dx + dy * dy + dz * dz + 0.1;
         if (dist2 > 260000) continue;
@@ -716,6 +867,7 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
       else a.vz = 0;
     }
     gEdges.forEach(e => {
+      if (e._isMicro) return;
       const a = gNodeById[e.source], b = gNodeById[e.target];
       if (!isNodeVisible(a) || !isNodeVisible(b)) return;
       const dx = b.x - a.x, dy = b.y - a.y, dz = is3D ? (b.z - a.z) : 0;
@@ -727,7 +879,7 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
       a.vx += fx; a.vy += fy; a.vz += fz;
       b.vx -= fx; b.vy -= fy; b.vz -= fz;
     });
-    activeNodes.forEach(n => {
+    coreNodes.forEach(n => {
       if (n === draggingNode) { n.vx = 0; n.vy = 0; n.vz = 0; return; }
       n.vx *= 0.84; n.vy *= 0.84; n.vz *= 0.84;
       n.x += Math.max(-18, Math.min(18, n.vx)) * simEnergy;
@@ -735,6 +887,28 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
       if (is3D) n.z += Math.max(-18, Math.min(18, n.vz)) * simEnergy;
       else n.z *= 0.85;
     });
+    // Lightweight O(E_micro) cortical shell anchoring for Deep X-Ray micro-nodes
+    if (microNodes.length) {
+      microNodes.forEach(m => {
+        if (m === draggingNode) return;
+        let cx = 0, cy = 0, cz = 0, cnt = 0;
+        (m._docIds || []).forEach(did => {
+          const dn = gNodeById[did];
+          if (dn && isNodeVisible(dn)) { cx += dn.x; cy += dn.y; cz += dn.z; cnt++; }
+        });
+        if (!cnt) return;
+        cx /= cnt; cy /= cnt; cz /= cnt;
+        const mag = Math.hypot(cx, cy, is3D ? cz : 0) || 1;
+        const R = m._shellR || 290;
+        const tx = (cx / mag) * R;
+        const ty = (cy / mag) * R;
+        const tz = is3D ? (cz / mag) * R : 0;
+        const pull = 0.045 * simEnergy;
+        m.x += (tx - m.x) * pull;
+        m.y += (ty - m.y) * pull;
+        m.z = is3D ? (m.z + (tz - m.z) * pull) : (m.z * 0.85);
+      });
+    }
     simEnergy *= 0.992;
   }
 
@@ -779,11 +953,16 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
     const w = rect.width, h = rect.height;
     const isLight = document.body.classList.contains("light");
 
-    // Cosmic neural gradient backdrop
+    // Cosmic neural gradient backdrop (bioluminescent teal X-Ray glow when Deep X-Ray is ON)
     const bgGrad = ctx.createRadialGradient(w / 2, h / 2, 30, w / 2, h / 2, Math.max(w, h) * 0.78);
     if (isLight) {
-      bgGrad.addColorStop(0, "#ffffff");
+      bgGrad.addColorStop(0, deepXray ? "#f0fdfa" : "#ffffff");
       bgGrad.addColorStop(1, "#e2e8f0");
+    } else if (deepXray) {
+      bgGrad.addColorStop(0, "#082f49");
+      bgGrad.addColorStop(0.42, "#06182c");
+      bgGrad.addColorStop(0.75, "#030b18");
+      bgGrad.addColorStop(1, "#01040a");
     } else {
       bgGrad.addColorStop(0, "#0d1b36");
       bgGrad.addColorStop(0.55, "#060d1c");
@@ -792,17 +971,30 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle 3D equatorial hologram ring in dark 3D mode
+    // Subtle 3D hologram scanner rings
     if (is3D) {
       ctx.save();
-      ctx.beginPath();
-      const ringR = 260 * cam.zoom;
+      const cx0 = w / 2 - cam.x * cam.zoom;
+      const cy0 = h / 2 - cam.y * cam.zoom;
       const tilt = Math.abs(Math.sin(cam.rotX)) * 0.85 + 0.15;
-      ctx.ellipse(w / 2 - cam.x * cam.zoom, h / 2 - cam.y * cam.zoom, ringR, ringR * tilt, 0, 0, Math.PI * 2);
-      ctx.strokeStyle = isLight ? "rgba(37,99,235,0.08)" : "rgba(56,189,248,0.08)";
+      ctx.beginPath();
+      const ringR = (deepXray ? 320 : 260) * cam.zoom;
+      ctx.ellipse(cx0, cy0, ringR, ringR * tilt, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = deepXray
+        ? (isLight ? "rgba(13,148,136,0.16)" : "rgba(45,212,191,0.16)")
+        : (isLight ? "rgba(37,99,235,0.08)" : "rgba(56,189,248,0.08)");
       ctx.lineWidth = 1;
       ctx.setLineDash([5, 7]);
       ctx.stroke();
+      if (deepXray) {
+        // Secondary meridian X-Ray scanner ring
+        ctx.beginPath();
+        const merTilt = Math.abs(Math.cos(cam.rotY)) * 0.75 + 0.18;
+        ctx.ellipse(cx0, cy0, ringR * merTilt, ringR * 0.94, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = isLight ? "rgba(219,39,119,0.10)" : "rgba(244,114,182,0.10)";
+        ctx.setLineDash([3, 9]);
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
@@ -815,19 +1007,77 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
 
     const matchedIds = new Set(allDocs.filter(matchesFilter).map(d => d.id));
     const localSet = (localOnly && selectedId) ? getNeighborhood(selectedId, 2) : null;
+    const focusNeighbors = new Set();
 
-    // Sort edges back-to-front by average Z
-    const visibleEdges = gEdges.filter(e => isNodeVisible(gNodeById[e.source]) && isNodeVisible(gNodeById[e.target]));
+    // Partition visible edges into: (1) core/doc edges, (2) background micro-edges (batched 60 FPS), (3) highlighted micro-edges
+    const coreEdges = [];
+    const bgSecEdges = [];
+    const bgClauseEdges = [];
+    const hiMicroEdges = [];
+
+    gEdges.forEach(e => {
+      const a = gNodeById[e.source], b = gNodeById[e.target];
+      if (!isNodeVisible(a) || !isNodeVisible(b)) return;
+      const touchesSel = selectedId && (a.id === selectedId || b.id === selectedId);
+      const touchesHov = hoveredId && (a.id === hoveredId || b.id === hoveredId);
+      if (touchesSel || touchesHov) {
+        focusNeighbors.add(a.id);
+        focusNeighbors.add(b.id);
+      }
+      if (!e._isMicro) {
+        coreEdges.push(e);
+      } else {
+        const inLocal = localSet && localSet.has(a.id) && localSet.has(b.id);
+        if (touchesSel || touchesHov || inLocal) hiMicroEdges.push(e);
+        else if (!localSet) {
+          if (e.kind === "section") bgSecEdges.push(e);
+          else bgClauseEdges.push(e);
+        }
+      }
+    });
+
+    // Pass 1 (60 FPS Batched): Faint glowing Deep X-Ray micro-synapse web (2 draw calls for ~2,000 fibers!)
+    if (deepXray) {
+      ctx.save();
+      ctx.setLineDash([]);
+      if (bgSecEdges.length) {
+        ctx.beginPath();
+        for (let i = 0; i < bgSecEdges.length; i++) {
+          const e = bgSecEdges[i];
+          const pa = gNodeById[e.source]._p, pb = gNodeById[e.target]._p;
+          ctx.moveTo(pa.sx, pa.sy);
+          ctx.lineTo(pb.sx, pb.sy);
+        }
+        ctx.strokeStyle = isLight ? "rgba(13,148,136,0.10)" : "rgba(45,212,191,0.095)";
+        ctx.lineWidth = Math.max(0.45, 0.65 * cam.zoom);
+        ctx.stroke();
+      }
+      if (bgClauseEdges.length) {
+        ctx.beginPath();
+        for (let i = 0; i < bgClauseEdges.length; i++) {
+          const e = bgClauseEdges[i];
+          const pa = gNodeById[e.source]._p, pb = gNodeById[e.target]._p;
+          ctx.moveTo(pa.sx, pa.sy);
+          ctx.lineTo(pb.sx, pb.sy);
+        }
+        ctx.strokeStyle = isLight ? "rgba(219,39,119,0.09)" : "rgba(244,114,182,0.09)";
+        ctx.lineWidth = Math.max(0.45, 0.6 * cam.zoom);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Pass 2: Sort & draw core + highlighted micro curved synapses with depth fog
+    const drawEdges = hiMicroEdges.length ? coreEdges.concat(hiMicroEdges) : coreEdges;
     if (is3D) {
-      visibleEdges.sort((e1, e2) => {
+      drawEdges.sort((e1, e2) => {
         const z1 = (gNodeById[e1.source]._p.z + gNodeById[e1.target]._p.z) * 0.5;
         const z2 = (gNodeById[e2.source]._p.z + gNodeById[e2.target]._p.z) * 0.5;
         return z2 - z1;
       });
     }
 
-    // Draw organic curved synapses with depth fog
-    visibleEdges.forEach(e => {
+    drawEdges.forEach(e => {
       const a = gNodeById[e.source], b = gNodeById[e.target];
       const pa = a._p, pb = b._p;
       const inLocal = !localSet || (localSet.has(a.id) && localSet.has(b.id));
@@ -836,8 +1086,8 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
       const avgZ = (pa.z + pb.z) * 0.5;
       const depthFade = is3D ? Math.max(0.28, Math.min(1.0, 1 - (avgZ + 120) / 760)) : 1.0;
 
-      let alpha = (inLocal ? (e.kind === "topic" ? 0.16 : 0.56) : 0.025) * depthFade;
-      if (touchesSel || touchesHov) alpha = Math.max(alpha, 0.92);
+      let alpha = (inLocal ? (e.kind === "topic" ? (deepXray ? 0.11 : 0.16) : (e._isMicro ? 0.52 : 0.56)) : 0.025) * depthFade;
+      if (touchesSel || touchesHov) alpha = Math.max(alpha, 0.90);
 
       const cp = screenQuadCP(pa, pb, e.curveSign);
       ctx.beginPath();
@@ -857,6 +1107,14 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
         ctx.strokeStyle = `rgba(56,189,248,${alpha})`;
         ctx.lineWidth = ((touchesSel || touchesHov) ? 1.8 : 1.05) * lwScale;
         ctx.setLineDash([4, 4]);
+      } else if (e.kind === "section") {
+        ctx.strokeStyle = isLight ? `rgba(13,148,136,${alpha})` : `rgba(45,212,191,${alpha})`;
+        ctx.lineWidth = ((touchesSel || touchesHov) ? 1.85 : 1.1) * lwScale;
+        ctx.setLineDash([]);
+      } else if (e.kind === "clause") {
+        ctx.strokeStyle = isLight ? `rgba(219,39,119,${alpha})` : `rgba(244,114,182,${alpha})`;
+        ctx.lineWidth = ((touchesSel || touchesHov) ? 1.75 : 1.0) * lwScale;
+        ctx.setLineDash([3, 3]);
       } else {
         ctx.strokeStyle = isLight ? `rgba(71,85,105,${alpha})` : `rgba(96,165,250,${alpha})`;
         ctx.lineWidth = ((touchesSel || touchesHov) ? 1.4 : 0.8) * lwScale;
@@ -883,26 +1141,48 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
 
     // Draw live glowing neural impulse pulses in 3D perspective
     if (showPulses) {
-      pulses.forEach(p => {
-        p.t = (p.t + p.speed) % 1;
-        const e = p.edge;
+      const renderPulse = (e, tVal, col, isMicroP) => {
         const a = gNodeById[e.source], b = gNodeById[e.target];
         if (!isNodeVisible(a) || !isNodeVisible(b)) return;
         if (localSet && !(localSet.has(a.id) && localSet.has(b.id))) return;
         const pa = a._p, pb = b._p;
         const cp = screenQuadCP(pa, pb, e.curveSign);
-        const pt = quadAt(pa, cp, pb, p.t);
-        const sLerp = pa.s * (1 - p.t) + pb.s * p.t;
-        const col = e.kind === "supersedes" ? "#f87171" : (e.kind === "amends" ? "#facc15" : "#38bdf8");
-        ctx.save();
+        const pt = isMicroP && !(selectedId && (a.id === selectedId || b.id === selectedId))
+          ? { x: pa.sx + (pb.sx - pa.sx) * tVal, y: pa.sy + (pb.sy - pa.sy) * tVal }
+          : quadAt(pa, cp, pb, tVal);
+        const sLerp = pa.s * (1 - tVal) + pb.s * tVal;
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, Math.max(1.5, 2.5 * sLerp), 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, Math.max(1.3, (isMicroP ? 1.9 : 2.5) * sLerp), 0, Math.PI * 2);
         ctx.fillStyle = col;
-        ctx.shadowColor = col;
-        ctx.shadowBlur = 10 * sLerp;
+        if (!isMicroP) {
+          ctx.shadowColor = col;
+          ctx.shadowBlur = 10 * sLerp;
+        }
         ctx.fill();
-        ctx.restore();
+      };
+      ctx.save();
+      pulses.forEach(p => {
+        p.t = (p.t + p.speed) % 1;
+        const e = p.edge;
+        const col = e.kind === "supersedes" ? "#f87171" : (e.kind === "amends" ? "#facc15" : "#38bdf8");
+        renderPulse(e, p.t, col, false);
       });
+      ctx.shadowBlur = 0;
+      if (deepXray) {
+        microPulses.forEach(p => {
+          p.t = (p.t + p.speed) % 1;
+          const col = p.edge.kind === "section" ? "#5eead4" : "#f9a8d4";
+          renderPulse(p.edge, p.t, col, true);
+        });
+        // Extra bright pulses firing directly along highlighted Deep X-Ray pathways
+        for (let i = 0; i < Math.min(36, hiMicroEdges.length); i++) {
+          const e = hiMicroEdges[i];
+          const tVal = (clock * 0.22 + i * 0.13) % 1;
+          const col = e.kind === "section" ? "#5eead4" : "#f9a8d4";
+          renderPulse(e, tVal, col, false);
+        }
+      }
+      ctx.restore();
     }
 
     // Painter's algorithm: sort nodes farthest -> nearest
@@ -914,10 +1194,37 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
       const inLocal = !localSet || localSet.has(n.id);
       const isSel = n.id === selectedId;
       const isHov = n.id === hoveredId;
+      const isFocusNeighbor = focusNeighbors.has(n.id);
       const depthAlpha = is3D ? Math.max(0.32, Math.min(1.0, 1 - (p.z + 100) / 700)) : 1.0;
-      const alpha = (isMatch && inLocal) ? (isSel || isHov ? 1.0 : depthAlpha) : 0.10;
       const col = docColor(n);
-      const r = Math.max(2.5, (n.radius + (isSel ? 3 : isHov ? 1.8 : 0)) * p.s);
+
+      // Fast bioluminescent pinpoint star path for unfocused Deep X-Ray micro-nodes (keeps 60 FPS!)
+      if (n._isMicro && !isSel && !isHov && !isFocusNeighbor && !(localSet && inLocal)) {
+        const mr = Math.max(1.8, n.radius * p.s * 0.9);
+        ctx.save();
+        ctx.globalAlpha = (inLocal ? depthAlpha * 0.72 : 0.08);
+        ctx.beginPath();
+        ctx.arc(p.sx, p.sy, mr * 1.9, 0, Math.PI * 2);
+        ctx.fillStyle = col + "33";
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(p.sx, p.sy, mr, 0, Math.PI * 2);
+        ctx.fillStyle = col;
+        ctx.fill();
+        // Show micro-node label only when zoomed close in front hemisphere
+        if (p.s > 1.45 && (!is3D || p.z < -20)) {
+          const fSize = Math.max(9.5, Math.min(11.5, 9.5 * p.s));
+          ctx.font = `600 ${fSize.toFixed(1)}px Sarabun, sans-serif`;
+          ctx.fillStyle = isLight ? "#0f172a" : "#cbd5e1";
+          ctx.textAlign = "center";
+          ctx.fillText(n.title, p.sx, p.sy + mr + fSize + 2);
+        }
+        ctx.restore();
+        return;
+      }
+
+      const alpha = (isMatch && inLocal) ? (isSel || isHov || isFocusNeighbor ? 1.0 : depthAlpha) : 0.10;
+      const r = Math.max(2.5, (n.radius + (isSel ? 3 : isHov ? 1.8 : (n._isMicro && isFocusNeighbor ? 1.4 : 0))) * p.s);
 
       ctx.save();
       ctx.globalAlpha = alpha;
@@ -965,16 +1272,17 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
         ctx.stroke();
       }
 
-      // Labels: show for front-hemisphere hubs, selected, hovered, zoomed-in, or local neighborhood
+      // Labels: show for front-hemisphere topic hubs, selected, hovered, focused micro-neighbors, zoomed-in, or local neighborhood
       const showLabel =
         isSel || isHov ||
+        (n._isMicro && isFocusNeighbor) ||
         (localSet && inLocal) ||
-        (n._isHub && (!is3D || p.z < 120)) ||
-        (p.s > 1.25 && (!is3D || p.z < 40));
+        (n._isHub && !n._isMicro && (!is3D || p.z < 120)) ||
+        (!n._isMicro && p.s > 1.25 && (!is3D || p.z < 40));
 
       if (showLabel) {
         const label = n._isHub ? n.title : (n.title.length > 34 ? n.title.slice(0, 32) + "…" : n.title);
-        const fSize = Math.max(10, Math.min(13.5, (n._isHub ? 11.5 : 10.5) * Math.max(0.85, p.s)));
+        const fSize = Math.max(10, Math.min(13.5, (n._isMicro ? 10.5 : (n._isHub ? 11.5 : 10.5)) * Math.max(0.85, p.s)));
         ctx.font = `${n._isHub ? 700 : 600} ${fSize.toFixed(1)}px Sarabun, sans-serif`;
         const tw = ctx.measureText(label).width;
         const lx = p.sx - tw / 2 - 5;
@@ -1138,16 +1446,42 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
   // HUD Controls
   const toggle3DBtn = document.getElementById("toggle3D");
   const toggleOrbitBtn = document.getElementById("toggleOrbit");
+  const toggleDeepXrayBtn = document.getElementById("toggleDeepXray");
   const modeHint = document.getElementById("modeHint");
+
+  function refreshModeHint() {
+    if (deepXray) {
+      const visN = gNodes.filter(isNodeVisible).length;
+      const visE = gEdges.filter(e => isNodeVisible(gNodeById[e.source]) && isNodeVisible(gNodeById[e.target])).length;
+      modeHint.textContent = `🧬 Deep X-Ray ON · ${visN} นิวรอน · ${visE.toLocaleString()} ไซแนปส์สด · คลิกมาตรา/ข้อเพื่อไล่สายประสาท`;
+    } else {
+      modeHint.textContent = is3D
+        ? "🖱️ ลากเมาส์หมุน 3D 360° · กด X เปิด Deep X-Ray · กด H ซ่อนเมนู"
+        : "🖱️ ลากเมาส์เพื่อเลื่อนแผนที่ 2D · กด X เปิด Deep X-Ray · สกรอลล์เพื่อซูม";
+    }
+  }
+
+  function setDeepXray(on) {
+    deepXray = !!on;
+    appRoot.classList.toggle("deep-xray", deepXray);
+    toggleDeepXrayBtn.classList.toggle("xray-active", deepXray);
+    toggleDeepXrayBtn.textContent = deepXray ? "🧬 Deep X-Ray: ON" : "🧬 Deep X-Ray";
+    if (deepXray && targetCam.zoom > 0.88) targetCam.zoom = 0.82;
+    else if (!deepXray && targetCam.zoom < 0.90) targetCam.zoom = 0.96;
+    if (!deepXray && selectedId && gNodeById[selectedId] && gNodeById[selectedId]._isMicro) {
+      selectedId = null;
+    }
+    simEnergy = Math.max(simEnergy, 0.55);
+    refreshModeHint();
+  }
+  toggleDeepXrayBtn.onclick = () => setDeepXray(!deepXray);
 
   toggle3DBtn.onclick = () => {
     is3D = !is3D;
     toggle3DBtn.classList.toggle("active", is3D);
     toggle3DBtn.textContent = is3D ? "🧊 โหมด 3D" : "🗺️ โหมด 2D";
     toggleOrbitBtn.style.display = is3D ? "" : "none";
-    modeHint.textContent = is3D
-      ? "🖱️ ลากเมาส์เพื่อหมุน 3D 360° · Shift+ลาก เพื่อเลื่อน · สกรอลล์เพื่อซูม"
-      : "🖱️ ลากเมาส์เพื่อเลื่อนแผนที่ 2D · สกรอลล์เพื่อซูม";
+    refreshModeHint();
     targetCam.x = 0; targetCam.y = 0;
     simEnergy = 0.6;
   };
@@ -1158,7 +1492,7 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
   document.getElementById("zoomIn").onclick = () => { targetCam.zoom = Math.min(3.5, targetCam.zoom * 1.25); };
   document.getElementById("zoomOut").onclick = () => { targetCam.zoom = Math.max(0.28, targetCam.zoom * 0.8); };
   document.getElementById("resetCam").onclick = () => {
-    targetCam = { x: 0, y: 0, zoom: 0.96, rotY: 0.35, rotX: 0.18 };
+    targetCam = { x: 0, y: 0, zoom: deepXray ? 0.82 : 0.96, rotY: 0.35, rotX: 0.18 };
     simEnergy = 0.35;
   };
 
@@ -1212,11 +1546,15 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
 
   function selectNode(id, panTo = true, openInspector = true) {
     const targetNode = gNodeById[id];
+    if (targetNode && targetNode._isMicro && !deepXray) {
+      setDeepXray(true);
+    }
     if (targetNode && !targetNode._isHub && (targetNode.status === "cancelled" || targetNode.status === "superseded") && !showInactive) {
       showInactive = true;
       const btn = document.getElementById("toggleInactive");
       btn.classList.add("active");
       btn.textContent = "🔴 ซ่อนยกเลิก";
+      refreshModeHint();
     }
     selectedId = id;
     if (panTo) focusCameraOn(id);
@@ -1238,6 +1576,41 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
     const panel = document.getElementById("inspectorBody");
     const node = gNodeById[id];
     if (!node) return;
+
+    if (node._hubKind === "section" || node._hubKind === "clause") {
+      const isSec = node._hubKind === "section";
+      const label = node.title;
+      const bucket = isSec
+        ? (((graphData.hubs || {}).sections || {})[label] || { active: [], inactive: [] })
+        : (clauseBuckets[label] || { active: [], inactive: [] });
+      panel.innerHTML = `
+        <span class="badge ${isSec ? 'b-sec' : 'b-clause'}">${isSec ? '🧬 Section Micro-Node (มาตรา)' : '⚡ Clause Micro-Node (ข้อระเบียบ)'}</span>
+        <h2 style="margin-top:8px;">${escapeHtml(label)}</h2>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">
+          เชื่อมโยงทั้งหมด <b>${(bucket.active || []).length + (bucket.inactive || []).length}</b> เอกสาร (🟢 ${(bucket.active || []).length} มีผลบังคับใช้ · 🔴 ${(bucket.inactive || []).length} ยกเลิก)
+        </div>
+        <div class="btn-row">
+          <button class="action-btn primary" id="btnFocusLocal">🎯 โฟกัสสายประสาทนี้ (Local)</button>
+          <button class="action-btn" id="btnSearchMicro">🔍 ค้นหาในสารบัญ</button>
+        </div>
+        <div class="sec-title">🟢 เอกสารที่มีผลบังคับใช้ (${(bucket.active || []).length})</div>
+        <div>${linkChips(bucket.active || [])}</div>
+        <div class="sec-title">🔴 ยกเลิก / ถูกแทนที่ (${(bucket.inactive || []).length})</div>
+        <div>${linkChips(bucket.inactive || [])}</div>
+      `;
+      panel.querySelector("#btnFocusLocal").onclick = () => {
+        localOnly = !localOnly; document.getElementById("toggleLocal").classList.toggle("active", localOnly);
+      };
+      panel.querySelector("#btnSearchMicro").onclick = () => {
+        const sb = document.getElementById("searchBox");
+        sb.value = label;
+        searchQuery = label.toLowerCase();
+        setLeft(true);
+        renderDocList();
+      };
+      bindInspectorJumps(panel);
+      return;
+    }
 
     if (node._isHub) {
       const topic = node.title;
@@ -1292,6 +1665,17 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
       timelineHtml = `<div class="sec-title">📜 ประวัติการแก้ไข/ยกเลิก (Timeline)</div><ol style="padding-left:18px;line-height:1.6;font-size:12.5px;">${steps.join("")}</ol>`;
     }
 
+    const secChipsHtml = (d.cites_sections || []).slice(0, 16).map(s => {
+      const sid = `SEC::${s}`;
+      return gNodeById[sid]
+        ? `<span class="link-chip" data-jump="${escapeHtml(sid)}">🧬 ${escapeHtml(s)}</span>`
+        : `<span class="chip">${escapeHtml(s)}</span>`;
+    }).join(" ") || "-";
+
+    const clChipsHtml = (d.cites_clauses || []).filter(c => gNodeById[`CL::${c}`]).slice(0, 14).map(c =>
+      `<span class="link-chip" data-jump="${escapeHtml(`CL::${c}`)}">⚡ ${escapeHtml(c)}</span>`
+    ).join(" ");
+
     panel.innerHTML = `
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
         ${statusBadgeHtml(d.status)}
@@ -1317,7 +1701,8 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
       <div class="sec-title">ความเชื่อมโยง (Neuro Synapses)</div>
       <div style="font-size:12px;line-height:1.8;">
         <div><b>หัวข้อ:</b> ${(d.topics || []).map(t => `<span class="link-chip" data-jump="HUB::${escapeHtml(t)}">🔵 ${escapeHtml(t)}</span>`).join("") || "-"}</div>
-        <div><b>อ้างถึงมาตรา:</b> ${(d.cites_sections || []).slice(0, 14).map(s => `<span class="chip">${escapeHtml(s)}</span>`).join(" ") || "-"}</div>
+        <div><b>อ้างถึงมาตรา (คลิกเปิด Deep X-Ray):</b> ${secChipsHtml}</div>
+        ${clChipsHtml ? `<div><b>ข้อระเบียบร่วม:</b> ${clChipsHtml}</div>` : ""}
         ${(d.amends || []).length ? `<div><b>แก้ไขเพิ่มเติมฉบับเดิม:</b> ${linkChips(d.amends)}</div>` : ""}
         ${(d.amended_by || []).length ? `<div><b>ถูกแก้ไขโดย:</b> ${linkChips(d.amended_by)}</div>` : ""}
         ${(d.supersedes || []).length ? `<div><b>ยกเลิก/แทนที่:</b> ${linkChips(d.supersedes)}</div>` : ""}
@@ -1443,13 +1828,14 @@ window.__LEGAL_CHANGELOG__ = __EMBEDDED_CHANGELOG_JSON__;
   topicSel.onchange = () => { filterTopic = topicSel.value; renderDocList(); };
   yearSel.onchange = () => { filterYear = yearSel.value; renderDocList(); };
   document.getElementById("toggleHubs").onclick = e => {
-    showHubs = !showHubs; e.target.classList.toggle("active", showHubs); simEnergy = 0.5;
+    showHubs = !showHubs; e.target.classList.toggle("active", showHubs); simEnergy = 0.5; refreshModeHint();
   };
   document.getElementById("toggleInactive").onclick = e => {
     showInactive = !showInactive;
     e.target.classList.toggle("active", showInactive);
     e.target.textContent = showInactive ? "🔴 ซ่อนยกเลิก" : "🔴 แสดงยกเลิก";
     simEnergy = 0.5;
+    refreshModeHint();
   };
   document.getElementById("togglePulses").onclick = e => {
     showPulses = !showPulses; e.target.classList.toggle("active", showPulses);
