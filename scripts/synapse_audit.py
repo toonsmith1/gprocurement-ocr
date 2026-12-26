@@ -84,6 +84,7 @@ def cmd_hunt(
     output_dir: Optional[Path],
     out_path: Optional[Path],
     include_enriched: bool,
+    include_appeals: bool = False,
 ) -> int:
     cfg = _default_config(output_dir)
     graph_file = cfg.vault_dir / "99_System" / "neuro_graph.json"
@@ -96,9 +97,16 @@ def cmd_hunt(
     neurons = load_neurons_from_project(cfg)
     raw_by_id: Dict[str, Neuron] = {n.id: n for n in neurons}
 
-    active_ids = [
+    all_active_ids = [
         nid for nid, nd in gnodes.items()
         if nd.get("status") in {"active", "amended"}
+    ]
+    appeals_active_count = sum(
+        1 for nid in all_active_ids if gnodes[nid].get("doc_type") == "คำวินิจฉัยอุทธรณ์"
+    )
+    active_ids = [
+        nid for nid in all_active_ids
+        if include_appeals or gnodes[nid].get("doc_type") != "คำวินิจฉัยอุทธรณ์"
     ]
 
     # Precompute document frequencies for rare sections/clauses & concept profiles
@@ -253,6 +261,7 @@ def cmd_hunt(
         "stats": {
             "total_neurons": len(gnodes),
             "active_and_amended": len(active_ids),
+            "appeals_case_law_count": appeals_active_count,
             "total_synapses": (graph_data.get("meta") or {}).get("total_synapses", 0),
             "isolated_active_count": isolated_count,
             "low_degree_active_count": low_deg_count,
@@ -267,7 +276,7 @@ def cmd_hunt(
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(text, encoding="utf-8")
         print(
-            f"HUNT_COMPLETE: selected={len(dossier_items)} | isolated={isolated_count} | low_deg={low_deg_count} -> {out_path}"
+            f"HUNT_COMPLETE: selected={len(dossier_items)} | isolated={isolated_count} | low_deg={low_deg_count} | appeals_skipped={appeals_active_count if not include_appeals else 0} -> {out_path}"
         )
     else:
         print(text)
@@ -334,6 +343,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_hunt.add_argument("--limit", type=int, default=6, help="Max candidates to export per daily run")
     p_hunt.add_argument("--max-degree", type=int, default=3, help="Include active docs with direct links <= max-degree")
     p_hunt.add_argument("--include-enriched", action="store_true", help="Also audit already-enriched low-degree docs")
+    p_hunt.add_argument("--include-appeals", action="store_true", help="Also include individual คำวินิจฉัยอุทธรณ์ case-law nodes")
     p_hunt.add_argument("--output-dir", type=Path, default=None)
     p_hunt.add_argument("--out", type=Path, default=None)
 
@@ -350,6 +360,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             output_dir=args.output_dir,
             out_path=args.out,
             include_enriched=args.include_enriched,
+            include_appeals=args.include_appeals,
         )
     if args.cmd == "merge":
         return cmd_merge(args.input_json, model_name=args.model, output_dir=args.output_dir)

@@ -136,6 +136,7 @@ DOC_TYPE_PREFIX: Dict[str, str] = {
     "หนังสือเวียน": "CIR",
     "คู่มือ": "MAN",
     "กฎหมายที่เกี่ยวข้อง": "LAW",
+    "คำวินิจฉัยอุทธรณ์": "APL",
     "เอกสารอื่น": "DOC",
 }
 
@@ -163,6 +164,14 @@ def detect_doc_type(title: str, category: str) -> str:
     c = unicodedata.normalize("NFC", category or "").strip().lower()
     if any(cue in c for cue in _RELATED_CATEGORY_CUES):
         return "กฎหมายที่เกี่ยวข้อง"
+    if (
+        "อุทธรณ์" in c
+        or "appeal" in c
+        or t.startswith("แจ้งผลการพิจารณาอุทธรณ์")
+        or t.startswith("จ้งผลการพิจารณาอุทธรณ์")
+        or t.startswith("คำวินิจฉัยอุทธรณ์")
+    ):
+        return "คำวินิจฉัยอุทธรณ์"
     if "เวียน" in c or "circular" in c or re.search(r"กค\s*04\d+", t) or re.search(r"/\s*ว\s*\d+", t):
         return "หนังสือเวียน"
     if "กฎกระทรวง" in t or "ministerial regulation" in t or "ministerial" in c:
@@ -183,7 +192,10 @@ def detect_doc_type(title: str, category: str) -> str:
     return "เอกสารอื่น"
 
 
-def extract_year_be(title: str, doc_date: str, body: str) -> Optional[int]:
+def extract_year_be(title: str, doc_date: str, body: str, *, prefer_doc_date: bool = False) -> Optional[int]:
+    if prefer_doc_date and doc_date and len(doc_date) >= 4 and doc_date[:4].isdigit():
+        y = int(doc_date[:4])
+        return y if y >= 2400 else (y + 543)
     for source in (title, body[:1200]):
         norm = thai_to_arabic_digits(source or "")
         m = _YEAR_BE_RE.search(norm)

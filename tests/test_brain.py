@@ -808,6 +808,68 @@ class TestLegalLifecycleMechanisms(unittest.TestCase):
         self.assertIn("LAW-2526-22222222", cir_a.related)
         self.assertIn("LAW-2561-11111111", law_disburse.related)
 
+    def test_appeal_case_law_classification_and_auto_linking(self) -> None:
+        from src.brain.extractor import detect_doc_type, extract_year_be, make_neuron_id
+        from src.brain.graph import discover_deterministic_synapses, resolve_bidirectional_synapses
+
+        # Even when an appeal title cites กค (กวจ) 0405.2/ว 214, it must be classified as คำวินิจฉัยอุทธรณ์ (APL-)
+        title_with_wo = "แจ้งผลการพิจารณาอุทธรณ์ (TOR , การพิจารณาผล , อื่น ๆ กค (กวจ) 0405.2/ว 214 / ฟังขึ้น / การจัดซื้อ)"
+        self.assertEqual(detect_doc_type(title_with_wo, "การอุทธรณ์_จัดซื้อ"), "คำวินิจฉัยอุทธรณ์")
+        self.assertEqual(
+            detect_doc_type("จ้งผลการพิจารณาอุทธรณ์ (การพิจารณาผล / ไม่มีเหตุผลฯ / การจัดซื้อ)", "การอุทธรณ์_จัดซื้อ"),
+            "คำวินิจฉัยอุทธรณ์",
+        )
+        # Non-appeal circular about appeals must stay หนังสือเวียน
+        self.assertEqual(detect_doc_type("แนวทางปฏิบัติการอุทธรณ์ผ่านระบบอิเล็กทรอนิกส์", "เวียน_กวจ"), "หนังสือเวียน")
+
+        # True ruling year must come from doc_date when prefer_doc_date=True (ignoring พ.ศ. 2560 in body)
+        yr = extract_year_be(title_with_wo, "2025-08-06", "ตาม พ.ร.บ. จัดซื้อจัดจ้างฯ พ.ศ. 2560 มาตรา 119", prefer_doc_date=True)
+        self.assertEqual(yr, 2568)
+        self.assertTrue(make_neuron_id("คำวินิจฉัยอุทธรณ์", yr, "abcd1234-0000-0000-0000-000000000000").startswith("APL-2568-"))
+
+        act = Neuron(
+            id="ACT-2560-aaaaaaaa", uuid="aaaaaaaa-0000-0000-0000-000000000000",
+            note_name="พ.ร.บ. 2560", title="พระราชบัญญัติการจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ พ.ศ. 2560",
+            category="พระราชบัญญัติ", doc_type="พ.ร.บ.", lang="th", status="active",
+            doc_no="", doc_date="2017-02-24", year_be=2560, edition=1, source_url="",
+            source_filename="", source_md_path="act.md", pages=30, content_hash="ha",
+            body_markdown="มาตรา 114 มาตรา 119", topics=["การอุทธรณ์และร้องเรียน"],
+        )
+        guide = Neuron(
+            id="GUIDE-APPEAL-CASELAW-2569", uuid="guide-appeal-caselaw-2569",
+            note_name="แนวคำวินิจฉัยอุทธรณ์", title="แนวคำวินิจฉัยอุทธรณ์การจัดซื้อจัดจ้างภาครัฐ",
+            category="02_บทวิเคราะห์และคู่มือ", doc_type="บทวิเคราะห์และคู่มือ", lang="th", status="active",
+            doc_no="", doc_date="2026-12-26", year_be=2569, edition=None, source_url="",
+            source_filename="", source_md_path="g.md", pages=5, content_hash="hg",
+            body_markdown="สรุปแนววินิจฉัยอุทธรณ์", topics=["การอุทธรณ์และร้องเรียน"],
+        )
+        cir_214 = Neuron(
+            id="CIR-2563-bbbbbbbb", uuid="bbbbbbbb-0000-0000-0000-000000000000",
+            note_name="ว 214", title="แนวทางปฏิบัติกรณีการกำหนดสิ่งที่ไม่ใช่สาระสำคัญ",
+            category="เวียน_กวจ", doc_type="หนังสือเวียน", lang="th", status="active",
+            doc_no="กค (กวจ) 0405.2/ว 214", doc_date="2020-05-18", year_be=2563, edition=None, source_url="",
+            source_filename="", source_md_path="c214.md", pages=4, content_hash="hc",
+            body_markdown="สิ่งที่ไม่ใช่สาระสำคัญ", topics=["วิธีคัดเลือกและเชิญชวนทั่วไป"],
+        )
+        appeal = Neuron(
+            id="APL-2568-cccccccc", uuid="cccccccc-0000-0000-0000-000000000000",
+            note_name="อุทธรณ์ ล็อกสเปค", title="แจ้งผลการพิจารณาอุทธรณ์ (TOR , การพิจารณาผล , ล็อกสเปค / ฟังขึ้น / การจัดซื้อ)",
+            category="การอุทธรณ์_จัดซื้อ", doc_type="คำวินิจฉัยอุทธรณ์", lang="th", status="active",
+            doc_no="กค (กอร) 0405.5/31392", doc_date="2025-08-06", year_be=2568, edition=None, source_url="",
+            source_filename="", source_md_path="ap.md", pages=3, content_hash="hap",
+            body_markdown="พิจารณาตามมาตรา 119 วรรคสอง และมาตรา 9 แห่ง พ.ร.บ. 2560",
+            cites_sections=["มาตรา 9", "มาตรา 119"], topics=["การอุทธรณ์และร้องเรียน"],
+        )
+
+        neurons = [act, guide, cir_214, appeal]
+        counts = discover_deterministic_synapses(neurons)
+        resolve_bidirectional_synapses(neurons)
+
+        self.assertGreaterEqual(counts["appeal_case_links"], 3)
+        self.assertIn("GUIDE-APPEAL-CASELAW-2569", appeal.related)
+        self.assertIn("ACT-2560-aaaaaaaa", appeal.related)
+        self.assertIn("CIR-2563-bbbbbbbb", appeal.related)
+
 
 if __name__ == "__main__":
     unittest.main()

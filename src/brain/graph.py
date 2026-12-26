@@ -163,7 +163,7 @@ def load_neurons_from_project(config: BrainConfig) -> List[Neuron]:
 
             doc_type = detect_doc_type(title, category)
             lang = detect_language(title, body)
-            year_be = extract_year_be(title, doc_date, body)
+            year_be = extract_year_be(title, doc_date, body, prefer_doc_date=(doc_type == "คำวินิจฉัยอุทธรณ์"))
             edition = extract_edition(title, body)
             neuron_id = make_neuron_id(doc_type, year_be, uuid)
             note_name = _unique_note_name(title, uuid)
@@ -258,7 +258,7 @@ def load_neurons_from_project(config: BrainConfig) -> List[Neuron]:
 
         doc_type = detect_doc_type(title, category)
         lang = detect_language(title, "")
-        year_be = extract_year_be(title, doc_date, "")
+        year_be = extract_year_be(title, doc_date, "", prefer_doc_date=(doc_type == "คำวินิจฉัยอุทธรณ์"))
         edition = extract_edition(title, "")
         neuron_id = make_neuron_id(doc_type, year_be, uuid)
         note_name = _unique_note_name(title, uuid)
@@ -603,6 +603,7 @@ def discover_deterministic_synapses(neurons: List[Neuron]) -> Dict[str, int]:
         "sibling_clause_links": 0,
         "sibling_section_links": 0,
         "related_law_links": 0,
+        "appeal_case_links": 0,
     }
 
     def _add_unique(lst: List[str], val: str) -> bool:
@@ -990,8 +991,103 @@ def discover_deterministic_synapses(neurons: List[Neuron]) -> Dict[str, int]:
                 if _add_unique(src.related, rn_id):
                     counts["related_law_links"] += 1
 
+    # 6. Appeal Case-Law Auto-Linker (คำวินิจฉัยอุทธรณ์ -> Core Appeal Laws, Guides & Issue Circulars)
+    #    Automatically wires individual appeal rulings by title/body issue tags (TOR, ล็อกสเปค, พัสดุส่งเสริม,
+    #    เกณฑ์ราคาประกอบเกณฑ์อื่น, ใช้สิทธิอุทธรณ์ไม่ได้, ม.114-119) so they never remain isolated and never
+    #    consume the daily 06:00 AM core-law audit quota.
+    appeal_neurons = [
+        n for n in neurons
+        if n.doc_type == "คำวินิจฉัยอุทธรณ์" and n.status in {"active", "amended"}
+    ]
+    if appeal_neurons:
+        active_guides = [
+            n for n in neurons
+            if n.doc_type == "บทวิเคราะห์และคู่มือ" and n.status in {"active", "amended"}
+        ]
+        active_circs = [
+            n for n in neurons
+            if n.doc_type == "หนังสือเวียน" and n.status in {"active", "amended"}
+        ]
+
+        appeal_guide = next((g for g in active_guides if "อุทธรณ์" in g.title), None)
+        non_appealable_mr = next((m for m in active_all_mrs if "ใช้สิทธิอุทธรณ์ไม่ได้" in m.title), None)
+        promote_mr = next(
+            (m for m in active_base_mrs if "ส่งเสริมหรือสนับสนุน" in m.title),
+            next((m for m in active_all_mrs if "ส่งเสริมหรือสนับสนุน" in m.title), None),
+        )
+        tor_circ = next((c for c in active_circs if "ขอบเขตของงานทั้งโครงการ" in c.title), None)
+        spec_lock_circ = next((c for c in active_circs if "สิ่งที่ไม่ใช่สาระสำคัญ" in c.title), None)
+        promote_circ_78 = next(
+            (c for c in active_circs if "ส่งเสริมหรือสนับสนุน" in c.title and "ว78" in thai_to_arabic_digits(c.doc_no).replace(" ", "")),
+            None,
+        )
+        sme_circ_56 = next((c for c in active_circs if "SMEs" in c.title or "วิสาหกิจขนาดกลางและขนาดย่อม" in c.title), None)
+        price_perf_circ = next((c for c in active_circs if "เกณฑ์ราคาประกอบเกณฑ์อื่น" in c.title), None)
+        notify_circ = next((c for c in active_circs if "แบบแจ้งผลการจัดซื้อจัดจ้างและแบบแจ้งเหตุผล" in c.title), None)
+        e_appeal_circ = next((c for c in active_circs if "อุทธรณ์ผ่านระบบอิเล็กทรอนิกส์" in c.title), None)
+        price_master = next(
+            (p for p in active_price_docs if "หลักเกณฑ์และวิธีการกำหนดราคากลางงานก่อสร้าง" in p.title and "สรุปสาระสำคัญ" not in p.title),
+            None,
+        )
+
+        appeal_sec_set = {"มาตรา 8", "มาตรา 9", "มาตรา 114", "มาตรา 115", "มาตรา 116", "มาตรา 117", "มาตรา 118", "มาตรา 119"}
+        for ap in appeal_neurons:
+            ap_title = thai_to_arabic_digits(ap.title or "")
+            ap_sample = thai_to_arabic_digits(f"{ap_title}\n{(ap.body_markdown or '')[:4500]}")
+            ap_lower = ap_sample.lower()
+            targets: List[str] = []
+
+            if appeal_guide is not None:
+                targets.append(appeal_guide.id)
+            if primary_act is not None and (
+                appeal_sec_set.intersection(ap.cites_sections) or "มาตรา 11" in ap_sample
+            ):
+                targets.append(primary_act.id)
+            if reg_2560 is not None and (ap.cites_clauses or "ระเบียบกระทรวงการคลัง" in ap_sample):
+                targets.append(reg_2560.id)
+
+            if non_appealable_mr is not None and (
+                "ใช้สิทธิอุทธรณ์ไม่ได้" in ap_title or "มาตรา 115" in ap_sample
+            ):
+                targets.append(non_appealable_mr.id)
+
+            if e_appeal_circ is not None and (
+                "เกินระยะเวลา" in ap_title or "มาตรา 117" in ap_sample or "อุทธรณ์ผ่านระบบ" in ap_sample
+            ):
+                targets.append(e_appeal_circ.id)
+
+            if "tor" in ap_title.lower() or "ล็อกสเปค" in ap_title or "คุณลักษณะเฉพาะ" in ap_title:
+                if tor_circ is not None:
+                    targets.append(tor_circ.id)
+                if spec_lock_circ is not None:
+                    targets.append(spec_lock_circ.id)
+            elif "ล็อกสเปค" in ap_sample or "สิ่งที่ไม่ใช่สาระสำคัญ" in ap_sample or "มาตรา 9" in ap.cites_sections:
+                if spec_lock_circ is not None:
+                    targets.append(spec_lock_circ.id)
+
+            if "ส่งเสริม" in ap_title or "made in thailand" in ap_lower or "มิตรกับสิ่งแวดล้อม" in ap_sample or "sme" in ap_lower:
+                if promote_mr is not None:
+                    targets.append(promote_mr.id)
+                if promote_circ_78 is not None and ("ว 78" in ap_sample or "ว78" in ap_sample or "made in thailand" in ap_lower or "ส่งเสริม" in ap_title):
+                    targets.append(promote_circ_78.id)
+                if sme_circ_56 is not None and ("sme" in ap_lower or "ว 56" in ap_sample or "ว56" in ap_sample):
+                    targets.append(sme_circ_56.id)
+
+            if price_perf_circ is not None and "เกณฑ์ราคาประกอบเกณฑ์อื่น" in ap_sample:
+                targets.append(price_perf_circ.id)
+
+            if notify_circ is not None and ("แจ้งเหตุผล" in ap_sample or "ว 189" in ap_sample or "ว189" in ap_sample):
+                targets.append(notify_circ.id)
+
+            if price_master is not None and "ราคากลาง" in ap_title:
+                targets.append(price_master.id)
+
+            for tid in dict.fromkeys(targets):
+                if tid != ap.id and _add_unique(ap.related, tid):
+                    counts["appeal_case_links"] += 1
+
     logger.info(
-        "Discovered deterministic synapses: family_amends=%d, circular_citations=%d, circular_repeals=%d, core_law_anchors=%d, sibling_clause_links=%d, sibling_section_links=%d, related_law_links=%d",
+        "Discovered deterministic synapses: family_amends=%d, circular_citations=%d, circular_repeals=%d, core_law_anchors=%d, sibling_clause_links=%d, sibling_section_links=%d, related_law_links=%d, appeal_case_links=%d",
         counts["family_amends"],
         counts["circular_citations"],
         counts["circular_repeals"],
@@ -999,6 +1095,7 @@ def discover_deterministic_synapses(neurons: List[Neuron]) -> Dict[str, int]:
         counts["sibling_clause_links"],
         counts["sibling_section_links"],
         counts["related_law_links"],
+        counts["appeal_case_links"],
     )
     return counts
 

@@ -691,15 +691,34 @@ def _write_brain_map(vault_dir: Path, graph_data: Dict[str, Any], neurons: List[
         n.id
         for n in neurons
         if n.status in {"active", "amended"}
-        and n.doc_type not in {"พ.ร.บ.", "ระเบียบ", "กฎกระทรวง", "กฎหมายที่เกี่ยวข้อง", "บทวิเคราะห์และคู่มือ"}
+        and n.doc_type not in {"พ.ร.บ.", "ระเบียบ", "กฎกระทรวง", "กฎหมายที่เกี่ยวข้อง", "บทวิเคราะห์และคู่มือ", "คำวินิจฉัยอุทธรณ์"}
     ]
     if other_active:
         shown = other_active[:15]
         lines.extend(
             [
-                f"## 7. หนังสือเวียน / ประกาศ / เอกสารอื่นล่าสุด (แสดง {len(shown)} จาก {len(other_active)} ฉบับ — ดูทั้งหมดในฮับหัวข้อหรือรายปี)",
+                f"## 7. หนังสือเวียน / ประกาศ / คู่มือล่าสุด (แสดง {len(shown)} จาก {len(other_active)} ฉบับ — ดูทั้งหมดในฮับหัวข้อหรือรายปี)",
                 "",
                 *_render_hub_table_rows(shown, by_id),
+                "",
+            ]
+        )
+
+    # 7.5 Appeal Case-Law Rulings (separated layer so individual cases don't crowd core circulars)
+    appeal_ids = [
+        n.id
+        for n in neurons
+        if n.status in {"active", "amended"} and n.doc_type == "คำวินิจฉัยอุทธรณ์"
+    ]
+    if appeal_ids:
+        shown_appeals = appeal_ids[:10]
+        lines.extend(
+            [
+                f"## 7.5 คำวินิจฉัยอุทธรณ์ (Case Law — แสดงล่าสุด {len(shown_appeals)} จาก {len(appeal_ids)} คดี)",
+                "",
+                "> ⚖️ **ชั้นคดีอุทธรณ์ (แยกจากกฎหมายหลัก):** คำวินิจฉัยคณะกรรมการพิจารณาอุทธรณ์ฯ เชื่อมโยงอัตโนมัติตามประเด็น (`TOR`, `ล็อกสเปค`, `พิจารณาผล`, `ว 214`, `ว 78`, `ว 56`) และสรุปภาพรวมไว้ในหมวดบทวิเคราะห์ด้านล่าง",
+                "",
+                *_render_hub_table_rows(shown_appeals, by_id),
                 "",
             ]
         )

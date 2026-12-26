@@ -319,9 +319,12 @@ select.ctrl-full { grid-column: 1 / -1; }
 .flag-review { background: rgba(251, 146, 60, 0.18); color: #fb923c; }
 .flag-amended { background: rgba(250, 204, 21, 0.18); color: #facc15; }
 .flag-ext { background: rgba(129, 140, 248, 0.18); color: #818cf8; }
+.flag-appeal { background: rgba(244, 114, 182, 0.18); color: #f472b6; }
 body.light .flag-review { color: #c2410c; }
 body.light .flag-amended { color: #a16207; }
 body.light .flag-ext { color: #4338ca; }
+body.light .flag-appeal { color: #be185d; }
+.spot-sep { width: 1px; height: 16px; background: var(--border); margin: 0 2px; flex-shrink: 0; }
 
 /* ==================== FLOATING BOTTOM GLASS DOCK ==================== */
 .dock-wrap {
@@ -695,6 +698,7 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
           <span class="leg-item"><span class="dot" style="background:#facc15;box-shadow:0 0 0 2px rgba(250,204,21,0.55)"></span>มีการปรับปรุง (วงแหวนทองทึบ)</span>
           <span class="leg-item"><span class="dot" style="background:#fb923c;box-shadow:0 0 0 2px rgba(251,146,60,0.6)"></span>ต้องตรวจทาน (คลื่นเรดาร์เตือน)</span>
           <span class="leg-item"><span class="dot" style="background:#c084fc"></span>บทวิเคราะห์และคู่มือ (ดาว 4 แฉก)</span>
+          <span class="leg-item"><span class="dot" style="background:#f472b6;box-shadow:0 0 0 2px rgba(244,114,182,0.5)"></span>คำวินิจฉัยอุทธรณ์ (ชั้นคดีเสริม — กดเปิด/ปิด)</span>
           <span class="leg-item"><span class="dot" style="background:#3b82f6"></span>Topic Hub</span>
           <span class="leg-item"><span class="dot" style="background:#2dd4bf"></span>มาตรา (Deep X-Ray)</span>
           <span class="leg-item"><span class="dot" style="background:#f472b6"></span>ข้อระเบียบ (Deep X-Ray)</span>
@@ -725,6 +729,11 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
           <button class="spot-pill" data-spot="guides" style="--spot-bg:rgba(192,132,252,0.16);--spot-fg:#d8b4fe;--spot-bd:rgba(192,132,252,0.45);" title="คลิกเพื่อส่องเฉพาะบทวิเคราะห์และคู่มือปฏิบัติ (ดาว 4 แฉก)">
             <span class="spot-sym"><svg width="12" height="12" viewBox="0 0 14 14"><path d="M7 1 8.6 5.4 13 7 8.6 8.6 7 13 5.4 8.6 1 7 5.4 5.4Z" fill="#c084fc"/></svg></span>
             <span>คู่มือ</span><span class="spot-cnt" id="cntGuides">0</span>
+          </button>
+          <span class="spot-sep" id="appealsSep"></span>
+          <button class="spot-pill" id="toggleAppealsPill" data-layer="appeals" style="--spot-bg:rgba(244,114,182,0.18);--spot-fg:#f9a8d4;--spot-bd:rgba(244,114,182,0.50);" title="เปิด/ปิดชั้นคำวินิจฉัยอุทธรณ์รายคดี (ค่าเริ่มต้นซ่อนไว้เพื่อให้สมองกฎหมายหลักอ่านง่าย)">
+            <span class="spot-sym"><svg width="12" height="12" viewBox="0 0 14 14"><circle cx="7" cy="7" r="2.8" fill="#f472b6"/><circle cx="7" cy="7" r="5.6" fill="none" stroke="#f472b6" stroke-width="1.2" opacity="0.85"/></svg></span>
+            <span>คดีอุทธรณ์</span><span class="spot-cnt" id="cntAppeals">0</span>
           </button>
         </div>
 
@@ -972,12 +981,16 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
   });
 
   let filterStatus = "active_only", filterType = "", filterTopic = "", filterYear = "", searchQuery = "";
-  let is3D = true, autoOrbit = true, showHubs = true, deepXray = false, showInactive = false;
+  let is3D = true, autoOrbit = true, showHubs = true, deepXray = false, showInactive = false, showAppeals = false;
   let showPulses = true, showLabels = true, localOnly = false, selectedId = null;
 
+  function isAppealDoc(n) {
+    return !!(n && !n._isHub && n.doc_type === "คำวินิจฉัยอุทธรณ์");
+  }
   function isDocVisible(n) {
     if (!n || n._isHub) return true;
     if (!showInactive && (n.status === "cancelled" || n.status === "superseded")) return false;
+    if (!showAppeals && isAppealDoc(n)) return false;
     return true;
   }
   function isNodeVisible(n) {
@@ -1005,7 +1018,7 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
     if (!activeSpotlight) return true;
     if (!n || n._isHub) return false;
     if (activeSpotlight === "procurement") {
-      return n.doc_type !== "กฎหมายที่เกี่ยวข้อง" && n.doc_type !== "บทวิเคราะห์และคู่มือ" && n.status !== "cancelled" && n.status !== "superseded";
+      return n.doc_type !== "กฎหมายที่เกี่ยวข้อง" && n.doc_type !== "บทวิเคราะห์และคู่มือ" && n.doc_type !== "คำวินิจฉัยอุทธรณ์" && n.status !== "cancelled" && n.status !== "superseded";
     }
     if (activeSpotlight === "related") return n.doc_type === "กฎหมายที่เกี่ยวข้อง";
     if (activeSpotlight === "amended") return n.status === "amended";
@@ -1017,11 +1030,17 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
   // Populate live Spotlight bar counts
   {
     const liveDocs = allDocs.filter(d => d.status === "active" || d.status === "amended");
-    document.getElementById("cntProc").textContent = liveDocs.filter(d => d.doc_type !== "กฎหมายที่เกี่ยวข้อง" && d.doc_type !== "บทวิเคราะห์และคู่มือ").length;
+    const appealsLive = liveDocs.filter(isAppealDoc);
+    document.getElementById("cntProc").textContent = liveDocs.filter(d => d.doc_type !== "กฎหมายที่เกี่ยวข้อง" && d.doc_type !== "บทวิเคราะห์และคู่มือ" && d.doc_type !== "คำวินิจฉัยอุทธรณ์").length;
     document.getElementById("cntRelated").textContent = liveDocs.filter(d => d.doc_type === "กฎหมายที่เกี่ยวข้อง").length;
     document.getElementById("cntAmended").textContent = liveDocs.filter(d => d.status === "amended").length;
     document.getElementById("cntReview").textContent = liveDocs.filter(hasNeedsReview).length;
     document.getElementById("cntGuides").textContent = liveDocs.filter(d => d.doc_type === "บทวิเคราะห์และคู่มือ").length;
+    document.getElementById("cntAppeals").textContent = appealsLive.length;
+    if (appealsLive.length === 0) {
+      document.getElementById("toggleAppealsPill").style.display = "none";
+      document.getElementById("appealsSep").style.display = "none";
+    }
   }
 
   function docColor(d) {
@@ -1034,6 +1053,7 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
     if (d.doc_type === "พ.ร.บ.") return "#38bdf8"; // Sky Cyan (พ.ร.บ. แม่บท)
     if (d.doc_type === "บทวิเคราะห์และคู่มือ") return "#c084fc"; // Orchid (คู่มือวิเคราะห์)
     if (d.doc_type === "กฎหมายที่เกี่ยวข้อง") return "#818cf8"; // Cool Royal Indigo (กฎหมายที่เกี่ยวข้อง)
+    if (d.doc_type === "คำวินิจฉัยอุทธรณ์") return "#f472b6"; // Rose-Magenta Case-Law Halo (คำวินิจฉัยอุทธรณ์)
     return "#22c55e"; // Emerald Green (กฎหมายพัสดุใช้งานปกติ)
   }
 
@@ -1115,6 +1135,8 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
 
     const extDocs = allDocs.filter(d => d.doc_type === "กฎหมายที่เกี่ยวข้อง");
     const extIndexMap = new Map(extDocs.map((d, i) => [d.id, i]));
+    const appealDocs = allDocs.filter(isAppealDoc);
+    const appealIndexMap = new Map(appealDocs.map((d, i) => [d.id, i]));
 
     allDocs.forEach((d, idx) => {
       const firstTopic = (d.topics || [])[0];
@@ -1134,6 +1156,16 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
         nx = Math.cos(thExt) * rExtSlice * R_EXT;
         ny = yExt * R_EXT * 0.86;
         nz = Math.sin(thExt) * rExtSlice * R_EXT;
+      } else if (d.doc_type === "คำวินิจฉัยอุทธรณ์") {
+        // Place Appeal Case-Law rulings on the outermost dedicated Case-Law Halo (R = 318) when toggled ON
+        const ai = appealIndexMap.get(d.id) || 0;
+        const yAp = 1 - (ai / Math.max(1, appealDocs.length - 1)) * 2;
+        const rApSlice = Math.sqrt(Math.max(0, 1 - yAp * yAp));
+        const thAp = goldenAngle * (ai + 17);
+        const R_AP = 318;
+        nx = Math.cos(thAp) * rApSlice * R_AP;
+        ny = yAp * R_AP * 0.84;
+        nz = Math.sin(thAp) * rApSlice * R_AP;
       } else {
         const spread = d.doc_type === "พ.ร.บ." ? 14 : (84 + (idx % 6) * 22);
         const bx = d.doc_type === "พ.ร.บ." ? 0 : (hub ? hub.x : 0);
@@ -1149,7 +1181,8 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
         : (d.doc_type === "กฎหมายที่เกี่ยวข้อง" ? 11.2
         : (hasNeedsReview(d) ? 10.5
         : (d.status === "amended" ? 10.5
-        : (d.doc_type === "ระเบียบ" || d.doc_type === "กฎกระทรวง" || d.doc_type === "คู่มือ" ? 9.8 : 6.2)))));
+        : (d.doc_type === "คำวินิจฉัยอุทธรณ์" ? 5.6
+        : (d.doc_type === "ระเบียบ" || d.doc_type === "กฎกระทรวง" || d.doc_type === "คู่มือ" ? 9.8 : 6.2))))));
       const node = {
         ...d,
         _isHub: false, _isMicro: false, _hubKind: null,
@@ -1481,13 +1514,21 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
          }
 
          // State 7: บทวิเคราะห์และคู่มือ (Guides) — 4-Point Diamond Star Flare
-         if (v_state > 6.5) {
+         if (v_state > 6.5 && v_state < 7.5) {
            float flare = exp(-abs(p.x) * 14.0 - abs(p.y) * 3.0) + exp(-abs(p.y) * 14.0 - abs(p.x) * 3.0);
            float mask = smoothstep(0.95, 0.40, d);
            float star = clamp(flare * 0.62 * mask, 0.0, 1.0);
            vec3 starCol = u_lightMode > 0.5 ? vec3(0.58, 0.20, 0.88) : vec3(0.86, 0.72, 1.0);
            col = mix(col, starCol, star);
            alpha = max(alpha, star * v_alpha);
+         }
+
+         // State 8: คำวินิจฉัยอุทธรณ์ (Appeal Case-Law) — Crisp Thin Rose-Magenta Halo Ring
+         if (v_state > 7.5) {
+           float ring = exp(-pow((d - 0.64) * 24.0, 2.0));
+           vec3 apCol = u_lightMode > 0.5 ? vec3(0.76, 0.10, 0.40) : vec3(0.98, 0.58, 0.78);
+           col = mix(col, apCol, ring * 0.85);
+           alpha = max(alpha, ring * 0.85 * v_alpha);
          }
 
          gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
@@ -1629,6 +1670,10 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
           const r = Math.hypot(n.x, n.y, n.z) || 1;
           const dr = (268 - r) * 0.018;
           n.vx += (n.x / r) * dr; n.vy += (n.y / r) * dr; n.vz += (n.z / r) * dr;
+        } else if (n.doc_type === "คำวินิจฉัยอุทธรณ์") {
+          const r = Math.hypot(n.x, n.y, n.z) || 1;
+          const dr = (318 - r) * 0.022;
+          n.vx += (n.x / r) * dr; n.vy += (n.y / r) * dr; n.vz += (n.z / r) * dr;
         }
       } else {
         n.vz -= n.z * 0.12;
@@ -1698,8 +1743,9 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
       lastTelemetryUpdate = now;
       const engine = useWebGL ? "WebGL GPU" : "2D Fallback";
       const xrayTag = deepXray ? " · Deep X-Ray" : "";
+      const appealTag = showAppeals ? " · คดีอุทธรณ์" : "";
       telemetryText.textContent =
-        `${engine}${xrayTag} · ${visDocsCount} นิวรอน · ${liveEdgesCount.toLocaleString()} ไซแนปส์ · ${currentFps} fps`;
+        `${engine}${xrayTag}${appealTag} · ${visDocsCount} นิวรอน · ${liveEdgesCount.toLocaleString()} ไซแนปส์ · ${currentFps} fps`;
     }
   }
 
@@ -1853,6 +1899,7 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
       else if (n.status === "amended") stateVal = 5.0;
       else if (n.doc_type === "กฎหมายที่เกี่ยวข้อง") stateVal = 4.0;
       else if (n.doc_type === "บทวิเคราะห์และคู่มือ") stateVal = 7.0;
+      else if (n.doc_type === "คำวินิจฉัยอุทธรณ์") stateVal = 8.0;
 
       orbVerts[orbFloatIdx++] = toNdcX(p.sx);
       orbVerts[orbFloatIdx++] = toNdcY(p.sy);
@@ -2049,6 +2096,7 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
           else if (hasNeedsReview(n)) bCol = "rgba(251,146,60,0.65)";
           else if (n.status === "amended") bCol = "rgba(250,204,21,0.55)";
           else if (n.doc_type === "กฎหมายที่เกี่ยวข้อง") bCol = "rgba(129,140,248,0.55)";
+          else if (n.doc_type === "คำวินิจฉัยอุทธรณ์") bCol = "rgba(244,114,182,0.55)";
           octx.strokeStyle = bCol;
           octx.lineWidth = 1;
           const rr = 6;
@@ -2106,6 +2154,7 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
       if (hasNeedsReview(hit)) flagTag = `<span class="flag-pill flag-review">⚠ ต้องตรวจทาน</span>`;
       else if (hit.status === "amended") flagTag = `<span class="flag-pill flag-amended">◉ มีการปรับปรุง</span>`;
       else if (hit.doc_type === "กฎหมายที่เกี่ยวข้อง") flagTag = `<span class="flag-pill flag-ext">◎ กฎหมายที่เกี่ยวข้อง</span>`;
+      else if (hit.doc_type === "คำวินิจฉัยอุทธรณ์") flagTag = `<span class="flag-pill flag-appeal">⚖️ คำวินิจฉัยอุทธรณ์</span>`;
     }
     hcKicker.innerHTML = `<span class="dot" style="background:${color};width:7px;height:7px;"></span><span>${escapeHtml(hit.doc_type)}</span>${hit.year_be ? `<span>· พ.ศ. ${hit.year_be}</span>` : ""}${flagTag}`;
     hcTitle.textContent = hit.title;
@@ -2392,16 +2441,29 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
   }
 
   // Spotlight Bar interactive click toggles
+  const toggleAppealsPill = document.getElementById("toggleAppealsPill");
+  function setShowAppeals(on) {
+    showAppeals = !!on;
+    if (toggleAppealsPill) toggleAppealsPill.classList.toggle("active", showAppeals);
+    simEnergy = 0.5;
+    if (showAppeals) {
+      targetCam.zoom = Math.min(targetCam.zoom, 0.84);
+    }
+  }
+  if (toggleAppealsPill) {
+    toggleAppealsPill.addEventListener("click", () => setShowAppeals(!showAppeals));
+  }
+
   function setSpotlight(kind) {
     activeSpotlight = (activeSpotlight === kind) ? null : kind;
-    document.querySelectorAll("#spotlightBar .spot-pill").forEach(btn => {
+    document.querySelectorAll("#spotlightBar .spot-pill[data-spot]").forEach(btn => {
       btn.classList.toggle("active", btn.dataset.spot === activeSpotlight);
     });
     if (activeSpotlight) {
       targetCam.zoom = Math.min(targetCam.zoom, 0.90);
     }
   }
-  document.querySelectorAll("#spotlightBar .spot-pill").forEach(btn => {
+  document.querySelectorAll("#spotlightBar .spot-pill[data-spot]").forEach(btn => {
     btn.addEventListener("click", () => setSpotlight(btn.dataset.spot));
   });
 
@@ -2434,7 +2496,7 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
   });
 
   // ==================== DOCUMENT LIST & INSPECTOR ====================
-  const docTypeOrder = { "พ.ร.บ.": 0, "บทวิเคราะห์และคู่มือ": 1, "ระเบียบ": 2, "กฎกระทรวง": 3, "กฎหมายที่เกี่ยวข้อง": 4, "คู่มือ": 5, "ประกาศ": 6, "หนังสือเวียน": 7 };
+  const docTypeOrder = { "พ.ร.บ.": 0, "บทวิเคราะห์และคู่มือ": 1, "ระเบียบ": 2, "กฎกระทรวง": 3, "กฎหมายที่เกี่ยวข้อง": 4, "คู่มือ": 5, "ประกาศ": 6, "หนังสือเวียน": 7, "คำวินิจฉัยอุทธรณ์": 8 };
 
   function renderDocList() {
     const list = document.getElementById("docList");
@@ -2452,6 +2514,7 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
       if (hasNeedsReview(d)) badgeHtml = `<span class="flag-pill flag-review">⚠ ต้องตรวจ</span>`;
       else if (d.status === "amended") badgeHtml = `<span class="flag-pill flag-amended">ปรับปรุง</span>`;
       else if (d.doc_type === "กฎหมายที่เกี่ยวข้อง") badgeHtml = `<span class="flag-pill flag-ext">เกี่ยวเนื่อง</span>`;
+      else if (d.doc_type === "คำวินิจฉัยอุทธรณ์") badgeHtml = `<span class="flag-pill flag-appeal">⚖️ อุทธรณ์</span>`;
       return `<div class="doc-item ${d.id === selectedId ? "selected" : ""}" data-id="${d.id}" style="--item-color:${col}">
         <div class="doc-item-title">${escapeHtml(d.title)}</div>
         <div class="doc-item-meta">
@@ -2474,6 +2537,9 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
     if (targetNode && !targetNode._isHub && (targetNode.status === "cancelled" || targetNode.status === "superseded") && !showInactive) {
       showInactive = true;
       toggleInactiveBtn.classList.add("danger-active");
+    }
+    if (targetNode && isAppealDoc(targetNode) && !showAppeals) {
+      setShowAppeals(true);
     }
     selectedId = id;
     if (panTo) focusCameraOn(id);
@@ -2779,7 +2845,11 @@ table.catalog tbody tr:last-child td { border-bottom: none; }
       if (document.getElementById("view-catalog").classList.contains("active")) renderCatalogTab();
     });
   });
-  typeSel.onchange = () => { filterType = typeSel.value; renderDocList(); };
+  typeSel.onchange = () => {
+    filterType = typeSel.value;
+    if (filterType === "คำวินิจฉัยอุทธรณ์" && !showAppeals) setShowAppeals(true);
+    renderDocList();
+  };
   topicSel.onchange = () => { filterTopic = topicSel.value; renderDocList(); };
   yearSel.onchange = () => { filterYear = yearSel.value; renderDocList(); };
   document.getElementById("themeToggle").onclick = () => document.body.classList.toggle("light");
