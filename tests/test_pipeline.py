@@ -655,6 +655,47 @@ class TestPortalPaginationAndConsultFilters(unittest.TestCase):
         self.assertIsNotNone(out[2].excluded_reason)
         self.assertIn("Triage SKIP_EXPIRED", out[2].excluded_reason or "")
 
+    def test_seedhost_consult_triage_defaults_and_split_resilience(self) -> None:
+        from scripts import seedhost_consult_triage as triage
+        from src.crawler import DocumentItem
+
+        defaults = triage.parse_args([])
+        self.assertEqual(defaults.batch_size, 10)
+        self.assertEqual(defaults.timeout, 120.0)
+
+        items = [
+            DocumentItem(
+                uuid=f"u{i}",
+                category="ข้อหารือ_กวจ",
+                title=f"ข้อหารือ {i}",
+                doc_no="",
+                doc_date="2024-01-01",
+                topic="ข้อวินิจฉัย ข้อหารือ",
+                filename=f"doc{i}.pdf",
+                pdf_url=f"https://x/{i}.pdf",
+                page_num=1,
+                source_page_url="https://x/",
+            )
+            for i in range(10)
+        ]
+
+        def fake_batch(client: object, model: str, batch: list, *, max_retries: int = 3) -> dict:
+            if len(batch) == 10:
+                raise TimeoutError("Request timed out.")
+            if batch[0].uuid == "u0":
+                return {
+                    it.uuid.lower(): {"tier": "KEEP_CORE", "reason": "ok", "keywords": []}
+                    for it in batch
+                }
+            raise TimeoutError("Request timed out.")
+
+        with patch.object(triage, "_call_typhoon_batch", side_effect=fake_batch):
+            triage_map, failed_uuids = triage._triage_chunk_with_split(None, "m", items)
+
+        self.assertEqual(len(triage_map), 5)
+        self.assertEqual(len(failed_uuids), 5)
+        self.assertTrue(set(triage_map.keys()).isdisjoint(failed_uuids))
+
 
 if __name__ == "__main__":
     unittest.main()

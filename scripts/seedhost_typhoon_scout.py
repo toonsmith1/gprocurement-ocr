@@ -253,6 +253,12 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--out-dir", type=Path, default=PROJECT_ROOT / "output" / "_triage")
     parser.add_argument("--limit", type=int, default=10)
     parser.add_argument("--delay", type=float, default=1.5)
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=120.0,
+        help="HTTP timeout in seconds per Typhoon API request.",
+    )
     parser.add_argument("--provider", choices=["typhoon", "openrouter", "gemini"], default=None)
     parser.add_argument("--model", type=str, default=None)
     parser.add_argument("--env", type=Path, default=None)
@@ -328,6 +334,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         flush=True,
     )
 
+    failed_count = 0
     if args.rules_only:
         for n in candidates:
             entries[n.uuid] = {
@@ -359,12 +366,21 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         from openai import OpenAI  # lazy import so --rules-only stays instant
 
-        client = OpenAI(api_key=api_key, base_url=base_url, timeout=60.0)
+        client = OpenAI(api_key=api_key, base_url=base_url, timeout=args.timeout, max_retries=0)
         for idx, n in enumerate(candidates):
             if idx > 0 and args.delay > 0:
                 time.sleep(args.delay)
             print(f"[SCOUT] ({idx + 1}/{len(candidates)}) {n.id} via {prov}/{model} ...", flush=True)
-            draft = _call_typhoon_scout(client, model, n, neurons, valid_ids)
+            try:
+                draft = _call_typhoon_scout(client, model, n, neurons, valid_ids)
+            except Exception as exc:
+                failed_count += 1
+                print(
+                    f"[WARN] Skipping {n.id} after retries ({exc}); will retry on next run.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                continue
             entries[n.uuid] = {
                 "id": n.id,
                 "uuid": n.uuid,
@@ -385,7 +401,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     _save_scout_cache(json_path, scout_cache)
     _write_scout_report(report_path, scout_cache, len(unenriched))
-    print(f"[DONE] Wrote {json_path} & {report_path} (total cached drafts: {len(entries)})", flush=True)
+    failed_suffix = f" | failed={failed_count}" if failed_count > 0 else ""
+    print(f"[DONE] Wrote {json_path} & {report_path} (total cached drafts: {len(entries)}){failed_suffix}", flush=True)
     return 0
 
 

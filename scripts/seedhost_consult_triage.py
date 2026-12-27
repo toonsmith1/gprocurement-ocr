@@ -25,7 +25,7 @@ import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from dotenv import load_dotenv
 
@@ -53,7 +53,7 @@ TRIAGE_SYSTEM_PROMPT = """คุณคือผู้เชี่ยวชาญ
    - "SKIP_EXPIRED": ข้อหารือที่ใช้ระเบียบสำนักนายกรัฐมนตรีฯ พ.ศ. 2535 (ยกเลิกแล้ว), มาตรการช่วยโควิด-19 ชั่วคราว (ค่าปรับร้อยละ 0 / ขยายเวลาโควิด), หรือข้อยกเว้นเฉพาะกิจของปีงบประมาณเก่าที่สิ้นสุดไปแล้ว
 3. ตอบกลับเป็น JSON array เท่านั้น (ห้ามใส่คำอธิบายอื่นนอก JSON):
 [
-  {"uuid": "<uuid เดิมเป๊ะ>", "tier": "KEEP_CORE|KEEP_CHECK|SKIP_EXPIRED", "reason": "เหตุผลสั้นกระชับภาษาไทย", "keywords": ["คำสำคัญ1", "คำสำคัญ2"]}
+  {"uuid": "<uuid เดิมเป๊ะ>", "tier": "KEEP_CORE|KEEP_CHECK|SKIP_EXPIRED", "reason": "เหตุผลสั้นไม่เกิน 80 ตัวอักษร", "keywords": ["คำสำคัญ1", "คำสำคัญ2"]}
 ]"""
 
 
@@ -111,7 +111,7 @@ def _build_batch_prompt(batch: Sequence[DocumentItem]) -> str:
     ]
     return (
         "จัดหมวดข้อหารือ กวจ. ชุดนี้ตามกฎ (คืน JSON array ครบทุก uuid):\n"
-        + json.dumps(rows, ensure_ascii=False, indent=2)
+        + json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
     )
 
 
@@ -133,7 +133,7 @@ def _call_typhoon_batch(
                     {"role": "user", "content": prompt},
                 ],
                 temperature=0.0,
-                max_tokens=3000,
+                max_tokens=2500,
             )
             content = resp.choices[0].message.content or ""
             arr = _extract_json_array(content)
@@ -168,6 +168,46 @@ def _call_typhoon_batch(
             else:
                 raise
     raise RuntimeError(f"Typhoon triage failed: {last_exc}")
+
+
+def _triage_chunk_with_split(
+    client: Any,
+    model: str,
+    chunk: Sequence[DocumentItem],
+    *,
+    max_retries: int = 3,
+    min_split_size: int = 5,
+) -> Tuple[Dict[str, Dict[str, Any]], Set[str]]:
+    """Call Typhoon on a batch, recursively splitting in half on failure and returning failed UUIDs."""
+    try:
+        return _call_typhoon_batch(client, model, chunk, max_retries=max_retries), set()
+    except Exception as exc:
+        if len(chunk) > min_split_size:
+            mid = len(chunk) // 2
+            print(
+                f"[WARN] Batch of {len(chunk)} failed ({exc}); splitting into {mid} + {len(chunk) - mid} items ...",
+                file=sys.stderr,
+            )
+            left_map, left_failed = _triage_chunk_with_split(
+                client,
+                model,
+                chunk[:mid],
+                max_retries=max_retries,
+                min_split_size=min_split_size,
+            )
+            right_map, right_failed = _triage_chunk_with_split(
+                client,
+                model,
+                chunk[mid:],
+                max_retries=max_retries,
+                min_split_size=min_split_size,
+            )
+            return {**left_map, **right_map}, left_failed | right_failed
+        print(
+            f"[WARN] Skipping {len(chunk)} item(s) after retries ({exc}); will retry automatically on next run.",
+            file=sys.stderr,
+        )
+        return {}, {it.uuid.lower() for it in chunk}
 
 
 def _escape_md(text: str) -> str:
@@ -238,7 +278,13 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--env", type=Path, default=None)
     parser.add_argument("--out-json", type=Path, default=PROJECT_ROOT / "state" / "consult_triage.json")
     parser.add_argument("--out-report", type=Path, default=PROJECT_ROOT / "output" / "CONSULT_TRIAGE_REPORT.md")
-    parser.add_argument("--batch-size", type=int, default=25)
+    parser.add_argument("--batch-size", type=int, default=10)
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=120.0,
+        help="HTTP timeout in seconds per Typhoon API request.",
+    )
     parser.add_argument("--max-pages", type=int, default=200)
     parser.add_argument("--delay", type=float, default=1.5)
     parser.add_argument("--limit-batches", type=int, default=None)
@@ -324,6 +370,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     _save_cache(args.out_json, cache)
     print(f"[TRIAGE] total={len(all_items)} | rule_skipped={rule_skipped} | reused={reused} | pending={len(pending_llm)}")
 
+    total_failed = 0
     if args.rules_only:
         for it in pending_llm:
             uid = it.uuid.lower()
@@ -351,7 +398,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         from openai import OpenAI  # lazy import so --rules-only stays instant
 
-        client = OpenAI(api_key=api_key, base_url=base_url, timeout=60.0)
+        client = OpenAI(api_key=api_key, base_url=base_url, timeout=args.timeout, max_retries=0)
         total_batches = (len(pending_llm) + args.batch_size - 1) // args.batch_size
         if args.limit_batches is not None:
             total_batches = min(total_batches, max(0, args.limit_batches))
@@ -361,9 +408,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             if b_idx > 0 and args.delay > 0:
                 time.sleep(args.delay)
             print(f"[LLM] Batch {b_idx + 1}/{total_batches} ({len(chunk)} items) via {prov}/{model} ...")
-            triage_map = _call_typhoon_batch(client, model, chunk)
+            triage_map, failed_uuids = _triage_chunk_with_split(client, model, chunk)
+            total_failed += len(failed_uuids)
+            updated_any = False
             for it in chunk:
                 uid = it.uuid.lower()
+                if uid in failed_uuids:
+                    # Leave failed items uncached so the next run retries them cleanly
+                    continue
                 got = triage_map.get(uid)
                 if got:
                     cached_items[uid] = {
@@ -392,7 +444,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                         "keywords": [],
                         "source": "fallback",
                     }
-            _save_cache(args.out_json, cache)
+                updated_any = True
+            if updated_any:
+                _save_cache(args.out_json, cache)
 
     _write_report(args.out_report, cache, source_urls)
 
@@ -401,9 +455,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         t = str(rec.get("tier") or "KEEP_CHECK").upper()
         tier_counts[t] = tier_counts.get(t, 0) + 1
 
+    failed_suffix = f" | failed={total_failed}" if total_failed > 0 else ""
     print(
         f"[DONE] Saved {args.out_json} & {args.out_report} | "
         f"KEEP_CORE={tier_counts['KEEP_CORE']} | KEEP_CHECK={tier_counts['KEEP_CHECK']} | SKIP_EXPIRED={tier_counts['SKIP_EXPIRED']}"
+        f"{failed_suffix}"
     )
     return 0
 
