@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import re
 import sys
 import time
@@ -261,9 +262,21 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(message)s",
+        datefmt="%H:%M:%S",
+        handlers=[logging.StreamHandler(sys.stdout)],
+        force=True,
+    )
+    for noisy in ("urllib3", "httpx", "httpcore", "openai"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
     args = parse_args(argv)
     if args.limit < 1:
-        print("ERROR: --limit must be >= 1", file=sys.stderr)
+        print("ERROR: --limit must be >= 1", file=sys.stderr, flush=True)
         return 2
 
     env_path = args.env if args.env is not None else (PROJECT_ROOT / ".env")
@@ -311,7 +324,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     print(
         f"[SCOUT] neurons={len(neurons)} | unenriched_core={len(unenriched)} | "
-        f"cached_drafts={len(entries)} | selected={len(candidates)}"
+        f"cached_drafts={len(entries)} | selected={len(candidates)}",
+        flush=True,
     )
 
     if args.rules_only:
@@ -339,6 +353,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(
                 f"ERROR: Missing valid API key for provider '{prov}'. Set TYPHOON_API_KEY in .env or pass --rules-only.",
                 file=sys.stderr,
+                flush=True,
             )
             return 2
 
@@ -348,7 +363,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         for idx, n in enumerate(candidates):
             if idx > 0 and args.delay > 0:
                 time.sleep(args.delay)
-            print(f"[SCOUT] ({idx + 1}/{len(candidates)}) {n.id} via {prov}/{model} ...")
+            print(f"[SCOUT] ({idx + 1}/{len(candidates)}) {n.id} via {prov}/{model} ...", flush=True)
             draft = _call_typhoon_scout(client, model, n, neurons, valid_ids)
             entries[n.uuid] = {
                 "id": n.id,
@@ -370,7 +385,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     _save_scout_cache(json_path, scout_cache)
     _write_scout_report(report_path, scout_cache, len(unenriched))
-    print(f"[DONE] Wrote {json_path} & {report_path} (total cached drafts: {len(entries)})")
+    print(f"[DONE] Wrote {json_path} & {report_path} (total cached drafts: {len(entries)})", flush=True)
     return 0
 
 

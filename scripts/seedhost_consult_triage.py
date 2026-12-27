@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import re
 import sys
@@ -250,9 +251,21 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(message)s",
+        datefmt="%H:%M:%S",
+        handlers=[logging.StreamHandler(sys.stdout)],
+        force=True,
+    )
+    for noisy in ("urllib3", "httpx", "httpcore", "openai"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
     args = parse_args(argv)
     if args.batch_size < 1:
-        print("ERROR: --batch-size must be >= 1", file=sys.stderr)
+        print("ERROR: --batch-size must be >= 1", file=sys.stderr, flush=True)
         return 2
 
     env_path = args.env if args.env is not None else (PROJECT_ROOT / ".env")
@@ -262,7 +275,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     cfg = load_config(project_root=PROJECT_ROOT, env_file=args.env, urls_file=args.urls, dry_run=True)
     targets = load_urls(cfg.urls_file)
     if not targets:
-        print(f"No URLs found in {cfg.urls_file}", file=sys.stderr)
+        print(f"No URLs found in {cfg.urls_file}", file=sys.stderr, flush=True)
         return 0
 
     crawler = GProcurementCrawler(
@@ -278,13 +291,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     source_urls: List[str] = []
     for target in targets:
         source_urls.append(target.url)
+        print(
+            f"[START] Crawling {target.category} ({target.url}) — polite delay {cfg.request_delay_min:.1f}-{cfg.request_delay_max:.1f}s/page ...",
+            flush=True,
+        )
         res = crawler.crawl_category(
             target.category,
             target.url,
             max_pages=args.max_pages,
             min_year_ce=target.min_year_ce,
         )
-        print(f"[CRAWL] {target.category}: pages={res.pages_crawled}, pdfs={len(res.items)}")
+        print(f"[CRAWL] {target.category}: pages={res.pages_crawled}, pdfs={len(res.items)}", flush=True)
         all_items.extend(res.items)
 
     cache = _load_cache(args.out_json)
@@ -322,7 +339,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         pending_llm.append(it)
 
     _save_cache(args.out_json, cache)
-    print(f"[TRIAGE] total={len(all_items)} | rule_skipped={rule_skipped} | reused={reused} | pending={len(pending_llm)}")
+    print(
+        f"[TRIAGE] total={len(all_items)} | rule_skipped={rule_skipped} | reused={reused} | pending={len(pending_llm)}",
+        flush=True,
+    )
 
     if args.rules_only:
         for it in pending_llm:
@@ -346,6 +366,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(
                 f"ERROR: Missing valid API key for provider '{prov}'. Set TYPHOON_API_KEY in .env or pass --rules-only.",
                 file=sys.stderr,
+                flush=True,
             )
             return 2
 
@@ -360,7 +381,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             chunk = pending_llm[b_idx * args.batch_size : (b_idx + 1) * args.batch_size]
             if b_idx > 0 and args.delay > 0:
                 time.sleep(args.delay)
-            print(f"[LLM] Batch {b_idx + 1}/{total_batches} ({len(chunk)} items) via {prov}/{model} ...")
+            print(f"[LLM] Batch {b_idx + 1}/{total_batches} ({len(chunk)} items) via {prov}/{model} ...", flush=True)
             triage_map = _call_typhoon_batch(client, model, chunk)
             for it in chunk:
                 uid = it.uuid.lower()
@@ -403,7 +424,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     print(
         f"[DONE] Saved {args.out_json} & {args.out_report} | "
-        f"KEEP_CORE={tier_counts['KEEP_CORE']} | KEEP_CHECK={tier_counts['KEEP_CHECK']} | SKIP_EXPIRED={tier_counts['SKIP_EXPIRED']}"
+        f"KEEP_CORE={tier_counts['KEEP_CORE']} | KEEP_CHECK={tier_counts['KEEP_CHECK']} | SKIP_EXPIRED={tier_counts['SKIP_EXPIRED']}",
+        flush=True,
     )
     return 0
 
