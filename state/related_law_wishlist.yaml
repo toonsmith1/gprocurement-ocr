@@ -1,0 +1,163 @@
+drive_related_folder_id: 1Zzk87ZQgg5XYaj5JWB5K3lzLiEdbz9m7
+laws:
+- slug: org_audit_2561
+  priority: 1
+  title: พระราชบัญญัติประกอบรัฐธรรมนูญว่าด้วยการตรวจเงินแผ่นดิน พ.ศ. 2561
+  doc_no: พ.ร.ป.สตง. 2561
+  doc_date: '2018-02-21'
+  year_be: 2561
+  namespace: พ.ร.ป.สตง.
+  source_type: html_export
+  source_url: https://www.drthawip.com/book/export/html/8683
+  fallback_url: https://www.ocs.go.th/searchlaw/law-index/item/1025
+  status: installed
+  notes: อำนาจตรวจสอบของ สตง., วินัยการเงินการคลัง, การส่งสำเนาสัญญาให้ สตง. (ว 49)
+  local_file: drive_cache/กฎหมายที่เกี่ยวข้อง/พระราชบัญญัติประกอบรัฐธรรมนูญว่าด้วยการตรวจเงินแผ่นด_76ae4736.md
+  pages: 32
+  thai_chars: 66572
+  drive_file_id: 1cOLndZtGE4MbTiN7zwDduhfJKwn8Rgbv
+- slug: criminal_code_official_147_166
+  priority: 1
+  title: ประมวลกฎหมายอาญา - ความผิดต่อตำแหน่งหน้าที่ราชการ (มาตรา 147 - 166)
+  doc_no: ป.อาญา ม.147-166
+  doc_date: '1956-11-13'
+  year_be: 2499
+  namespace: ป.อาญา
+  source_type: html_export
+  source_url: https://www.drthawip.com/book/export/html/500
+  status: installed
+  notes: 'ความผิดต่อตำแหน่งหน้าที่ราชการ: ม.147 ยักยอก, ม.149 สินบน, ม.151 ซื้อ/จัดการทรัพย์ทุจริต, ม.157 ปฏิบัติหน้าที่มิชอบ,
+    ม.162 ทำเอกสารรับรองเท็จ'
+  local_file: drive_cache/กฎหมายที่เกี่ยวข้อง/ประมวลกฎหมายอาญา_-_ความผิดต่อตำแหน่งหน้าที่ราชการ_มา_23f8d0f6.md
+  pages: 4
+  thai_chars: 8963
+  drive_file_id: 1L8Nt3lg3yCJYdmHCeHa9MubqMhbkKBI1
+- slug: criminal_code_documents_264_269
+  priority: 1
+  title: ประมวลกฎหมายอาญา - ความผิดเกี่ยวกับเอกสาร (มาตรา 264 - 269)
+  doc_no: ป.อาญา ม.264-269
+  doc_date: '1956-11-13'
+  year_be: 2499
+  namespace: ป.อาญา
+  source_type: html_export
+  source_url: https://www.drthawip.com/book/export/html/510
+  status: installed
+  notes: ปลอมเอกสาร/เอกสารราชการ (ม.264-265), แจ้งข้อความเท็จแก่เจ้าพนักงาน (ม.267), ใช้เอกสารปลอม (ม.268), ทำคำรับรองเอกสารเท็จ
+    (ม.269)
+  local_file: drive_cache/กฎหมายที่เกี่ยวข้อง/ประมวลกฎหมายอาญา_-_ความผิดเกี่ยวกับเอกสาร_มาตรา_264__87090141.md
+  pages: 1
+  thai_chars: 2420
+  drive_file_id: 1XN4_vwAzMUBg53hJphxpAgKH8ochGGNf
+- slug: mof_admin_expense_2553
+  priority: 1
+  title: ระเบียบกระทรวงการคลังว่าด้วยการเบิกจ่ายค่าใช้จ่ายในการบริหารงานของส่วนราชการ พ.ศ. 2553
+  doc_no: ระเบียบค่าใช้จ่ายบริหารงาน 2553
+  doc_date: '2010-08-10'
+  year_be: 2553
+  namespace: ''
+  source_type: pdf_url
+  source_url: https://finance.eng.cmu.ac.th/wp-content/uploads/2016/01/regularity_finance_other_42.pdf
+  status: needs_typhoon_ocr
+  notes: อ้างอิงตรงใน ว 395 และ ว 119/2561 คู่กับระเบียบฝึกอบรมฯ 2549 (แยกเกณฑ์เบิกจ่าย vs จัดซื้อจัดจ้างค่าอาหาร/รับรอง/บริหารงาน)
+- slug: electronic_transactions_2544
+  priority: 1
+  title: พระราชบัญญัติว่าด้วยธุรกรรมทางอิเล็กทรอนิกส์ พ.ศ. 2544 และที่แก้ไขเพิ่มเติม
+  doc_no: พ.ร.บ.ธุรกรรมทางอิเล็กทรอนิกส์
+  doc_date: '2001-12-04'
+  year_be: 2544
+  namespace: พ.ร.บ.ธุรกรรมฯ
+  source_type: pdf_url
+  source_url: https://www.etda.or.th/getattachment/f2c20e25-bcd4-4920-a7b0-b6c350833c43/Electronic-Transactions-Act-B-E-2544-(Amendment).aspx
+  status: installed
+  notes: ฐานกฎหมายลายมือชื่ออิเล็กทรอนิกส์ (ว 348), ข้อมูลอิเล็กทรอนิกส์ และระบบ e-GP / Digital ID (รวมแก้ไขถึงฉบับที่ 3 พ.ศ.
+    2562)
+  local_file: drive_cache/กฎหมายที่เกี่ยวข้อง/พระราชบัญญัติว่าด้วยธุรกรรมทางอิเล็กทรอนิกส์_พ.ศ._25_99bfbce3.md
+  pages: 32
+  thai_chars: 54963
+  drive_file_id: 1zg5U1M8spw79BaASfGuIYvNswoIvt66X
+- slug: e_meeting_decree_2563
+  priority: 1
+  title: พระราชกำหนดว่าด้วยการประชุมผ่านสื่ออิเล็กทรอนิกส์ พ.ศ. 2563
+  doc_no: พ.ร.ก.ประชุมอิเล็กทรอนิกส์ 2563
+  doc_date: '2020-04-19'
+  year_be: 2563
+  namespace: พ.ร.ก.ประชุมฯ
+  source_type: ocs_item
+  source_url: https://www.ocs.go.th/searchlaw/law-index/item/232
+  status: installed
+  notes: ฐานกฎหมายการประชุมคณะกรรมการจัดซื้อจัดจ้างและตรวจรับพัสดุผ่านสื่ออิเล็กทรอนิกส์ (ว 279/2564 และระเบียบฯ ข้อ 27)
+  local_file: drive_cache/กฎหมายที่เกี่ยวข้อง/พระราชกำหนดว่าด้วยการประชุมผ่านสื่ออิเล็กทรอนิกส์_พ._bb3e5823.md
+  pages: 4
+  thai_chars: 6138
+  drive_file_id: 1NXzg-_OUlqbuCNXcnhNHyyDMxM0NMPOo
+- slug: pdpa_2562
+  priority: 1
+  title: พระราชบัญญัติคุ้มครองข้อมูลส่วนบุคคล พ.ศ. 2562
+  doc_no: พ.ร.บ.คุ้มครองข้อมูลส่วนบุคคล 2562
+  doc_date: '2019-05-27'
+  year_be: 2562
+  namespace: พ.ร.บ.PDPA
+  source_type: ocs_item
+  source_url: https://www.ocs.go.th/searchlaw/law-index/item/224
+  status: installed
+  notes: ฐานกฎหมาย PDPA ระบบ e-GP, PromptBiz x e-GP (ว 70/2569) และการคุ้มครองข้อมูลส่วนบุคคลในประกาศ/คำวินิจฉัยอุทธรณ์
+  local_file: drive_cache/กฎหมายที่เกี่ยวข้อง/พระราชบัญญัติคุ้มครองข้อมูลส่วนบุคคล_พ.ศ._2562_42cfcc5d.md
+  pages: 44
+  thai_chars: 78658
+  drive_file_id: 1xBz3lQ-AIRPW0ExaM4DPg6-1F0w75hrd
+- slug: bid_rigging_2542
+  priority: 1
+  title: พระราชบัญญัติว่าด้วยความผิดเกี่ยวกับการเสนอราคาต่อหน่วยงานของรัฐ พ.ศ. 2542
+  doc_no: พ.ร.บ.ฮั้วประมูล 2542
+  doc_date: '1999-11-25'
+  year_be: 2542
+  namespace: พ.ร.บ.ฮั้วประมูล
+  source_type: ocs_item
+  source_url: https://www.ocs.go.th/searchlaw/law-index/item/7954
+  status: needs_user_pdf
+  notes: กฎหมายอาญาโดยตรงว่าด้วยการสมยอมราคา กีดกันการแข่งขัน และความผิดของเจ้าหน้าที่รัฐในการเสนอราคา (ม.4-13)
+- slug: e_admin_act_2565
+  priority: 2
+  title: พระราชบัญญัติการปฏิบัติราชการทางอิเล็กทรอนิกส์ พ.ศ. 2565
+  doc_no: พ.ร.บ.ปฏิบัติราชการอิเล็กทรอนิกส์ 2565
+  doc_date: '2022-10-12'
+  year_be: 2565
+  namespace: พ.ร.บ.ปฏิบัติราชการฯ
+  source_type: ocs_item
+  source_url: https://www.ocs.go.th/searchlaw/law-index/item/1969
+  status: installed
+  notes: การติดต่อ/ส่งคำสั่ง/เอกสารทางอิเล็กทรอนิกส์ของหน่วยงานของรัฐ คู่ขนานกับระเบียบงานสารบรรณและ e-GP
+  local_file: drive_cache/กฎหมายที่เกี่ยวข้อง/พระราชบัญญัติการปฏิบัติราชการทางอิเล็กทรอนิกส์_พ.ศ.__527e4373.md
+  pages: 9
+  thai_chars: 14263
+  drive_file_id: 1AyVuJ87iq6HCB8xyCqdkaFHgDMJcN3kA
+- slug: revenue_code_vat_77_90
+  priority: 2
+  title: ประมวลรัษฎากร - หมวด 4 ภาษีมูลค่าเพิ่ม (มาตรา 77 - 90/5)
+  doc_no: ประมวลรัษฎากร (VAT)
+  doc_date: '1938-03-31'
+  year_be: 2481
+  namespace: ประมวลรัษฎากร
+  source_type: html_export
+  source_url: https://www.drthawip.com/book/export/html/3495
+  status: installed
+  notes: จุดความรับผิด VAT ม.78/1, ยกเว้น VAT ม.81(1)(ท) (อ้างอิงตรงใน ว 191/2561 ค่าซื้อเอกสาร e-bidding)
+  local_file: drive_cache/กฎหมายที่เกี่ยวข้อง/ประมวลรัษฎากร_-_หมวด_4_ภาษีมูลค่าเพิ่ม_มาตรา_77_-_90_db88339d.md
+  pages: 49
+  thai_chars: 98909
+  drive_file_id: 1ytMiEfIeV3bHhMikJM0VpQ5SQiGiFrqV
+- slug: revenue_code_stamp_103_129
+  priority: 2
+  title: ประมวลรัษฎากร - หมวด 6 อากรแสตมป์ (มาตรา 103 - 129)
+  doc_no: ประมวลรัษฎากร (อากรแสตมป์)
+  doc_date: '1938-03-31'
+  year_be: 2481
+  namespace: ประมวลรัษฎากร
+  source_type: html_export
+  source_url: https://www.drthawip.com/book/export/html/3699
+  status: installed
+  notes: การปิดอากรแสตมป์บนสัญญาจ้างทำของ 0.1% (1 บาทต่อ 1,000 บาท), ใบมอบอำนาจ และหนังสือค้ำประกัน
+  local_file: drive_cache/กฎหมายที่เกี่ยวข้อง/ประมวลรัษฎากร_-_หมวด_6_อากรแสตมป์_มาตรา_103_-_129_100884fd.md
+  pages: 11
+  thai_chars: 21429
+  drive_file_id: 1MH-ejjKdaI4lZ8eieZgw5MR4AQiId9OA
