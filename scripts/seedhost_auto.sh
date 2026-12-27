@@ -79,11 +79,11 @@ echo "========================================================================"
 echo "[$(timestamp)] START Seedhost automation (timeout=${REQ_TIMEOUT}s, retries=${RETRIES}, auto_pull=${AUTO_GIT_PULL}, dest=${RCLONE_DEST})"
 
 if [[ "${AUTO_GIT_PULL}" == "true" ]]; then
-  if git diff --quiet && git diff --cached --quiet; then
+  if git diff --quiet -- . ':!output' ':!state/processed.json' ':!urls.txt' && git diff --cached --quiet -- . ':!output' ':!state/processed.json' ':!urls.txt'; then
     echo "[$(timestamp)] [GIT] Pulling latest origin/main (--ff-only) ..."
     git fetch origin main && git pull --ff-only origin main || echo "[$(timestamp)] [WARN] git pull failed; continuing with local code."
   else
-    echo "[$(timestamp)] [WARN] Skipping AUTO_GIT_PULL because tracked files have local changes."
+    echo "[$(timestamp)] [WARN] Skipping AUTO_GIT_PULL because tracked code files have local changes."
   fi
 fi
 

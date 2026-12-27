@@ -25,9 +25,9 @@ else
   PYTHON_BIN="${PROJECT_DIR}/.venv/bin/python"
 fi
 
-# Never force-overwrite local edits to tracked files
-if ! git diff --quiet || ! git diff --cached --quiet; then
-  echo "[ERROR] Local uncommitted changes detected in tracked files."
+# Never force-overwrite local edits to code/config files (ignore Seedhost runtime output/state/urls.txt)
+if ! git diff --quiet -- . ':!output' ':!state/processed.json' ':!urls.txt' || ! git diff --cached --quiet -- . ':!output' ':!state/processed.json' ':!urls.txt'; then
+  echo "[ERROR] Local uncommitted changes detected in tracked code files."
   echo "        Run 'git status' and stash/commit them before updating."
   exit 1
 fi

@@ -71,11 +71,11 @@ fi
 echo "========================================================================"
 echo "[$(timestamp)] START Seedhost deterministic brain refresh (typhoon_scout=${TYPHOON_SCOUT}, limit=${TYPHOON_SCOUT_LIMIT})"
 
-# Step 1: Safe ff-only git pull for latest guides & enrichment metadata
-if git diff --quiet && git diff --cached --quiet; then
+# Step 1: Safe ff-only git pull for latest guides & enrichment metadata (ignore runtime output/state/urls.txt)
+if git diff --quiet -- . ':!output' ':!state/processed.json' ':!urls.txt' && git diff --cached --quiet -- . ':!output' ':!state/processed.json' ':!urls.txt'; then
   git fetch origin main && git pull --ff-only origin main || echo "[$(timestamp)] [WARN] git pull skipped/failed; using local checkout."
 else
-  echo "[$(timestamp)] [WARN] Skipping git pull because tracked files have local changes."
+  echo "[$(timestamp)] [WARN] Skipping git pull because tracked code files have local changes."
 fi
 
 # Step 2: Pull raw OCR markdown sources from gprocurement-ocr/ into drive_cache/
