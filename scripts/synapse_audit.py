@@ -85,6 +85,7 @@ def cmd_hunt(
     out_path: Optional[Path],
     include_enriched: bool,
     include_appeals: bool = False,
+    include_consultations: bool = False,
 ) -> int:
     cfg = _default_config(output_dir)
     graph_file = cfg.vault_dir / "99_System" / "neuro_graph.json"
@@ -104,9 +105,13 @@ def cmd_hunt(
     appeals_active_count = sum(
         1 for nid in all_active_ids if gnodes[nid].get("doc_type") == "คำวินิจฉัยอุทธรณ์"
     )
+    consultations_active_count = sum(
+        1 for nid in all_active_ids if gnodes[nid].get("doc_type") == "ข้อหารือ กวจ."
+    )
     active_ids = [
         nid for nid in all_active_ids
-        if include_appeals or gnodes[nid].get("doc_type") != "คำวินิจฉัยอุทธรณ์"
+        if (include_appeals or gnodes[nid].get("doc_type") != "คำวินิจฉัยอุทธรณ์")
+        and (include_consultations or gnodes[nid].get("doc_type") != "ข้อหารือ กวจ.")
     ]
 
     # Precompute document frequencies for rare sections/clauses & concept profiles
@@ -262,6 +267,7 @@ def cmd_hunt(
             "total_neurons": len(gnodes),
             "active_and_amended": len(active_ids),
             "appeals_case_law_count": appeals_active_count,
+            "consultations_count": consultations_active_count,
             "total_synapses": (graph_data.get("meta") or {}).get("total_synapses", 0),
             "isolated_active_count": isolated_count,
             "low_degree_active_count": low_deg_count,
@@ -276,7 +282,9 @@ def cmd_hunt(
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(text, encoding="utf-8")
         print(
-            f"HUNT_COMPLETE: selected={len(dossier_items)} | isolated={isolated_count} | low_deg={low_deg_count} | appeals_skipped={appeals_active_count if not include_appeals else 0} -> {out_path}"
+            f"HUNT_COMPLETE: selected={len(dossier_items)} | isolated={isolated_count} | low_deg={low_deg_count} | "
+            f"appeals_skipped={appeals_active_count if not include_appeals else 0} | "
+            f"consultations_skipped={consultations_active_count if not include_consultations else 0} -> {out_path}"
         )
     else:
         print(text)
@@ -336,14 +344,15 @@ def cmd_merge(in_path: Path, model_name: str, output_dir: Optional[Path]) -> int
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Audit and merge missed synapses for the 06:00 AM Special Synapse Team.")
+    parser = argparse.ArgumentParser(description="Audit and merge missed synapses for the Weekly 06:00 AM Special Synapse Team.")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_hunt = sub.add_parser("hunt", help="Find highest-priority under-linked neurons & suggested synapse targets")
-    p_hunt.add_argument("--limit", type=int, default=6, help="Max candidates to export per daily run")
+    p_hunt.add_argument("--limit", type=int, default=6, help="Max candidates to export per run")
     p_hunt.add_argument("--max-degree", type=int, default=3, help="Include active docs with direct links <= max-degree")
     p_hunt.add_argument("--include-enriched", action="store_true", help="Also audit already-enriched low-degree docs")
     p_hunt.add_argument("--include-appeals", action="store_true", help="Also include individual คำวินิจฉัยอุทธรณ์ case-law nodes")
+    p_hunt.add_argument("--include-consultations", action="store_true", help="Also include individual ข้อหารือ กวจ. consultation nodes")
     p_hunt.add_argument("--output-dir", type=Path, default=None)
     p_hunt.add_argument("--out", type=Path, default=None)
 
@@ -361,6 +370,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             out_path=args.out,
             include_enriched=args.include_enriched,
             include_appeals=args.include_appeals,
+            include_consultations=args.include_consultations,
         )
     if args.cmd == "merge":
         return cmd_merge(args.input_json, model_name=args.model, output_dir=args.output_dir)

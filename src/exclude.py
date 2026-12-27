@@ -115,9 +115,43 @@ _ROUTINE_INVITATION_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
 )
 
 
+# Group 5: Legacy repealed-2535 or expired COVID-19 temporary relief consultation rulings
+# (ONLY applied when _is_consultation_doc(...) is True, so active circulars are never touched.)
+_LEGACY_CONSULTATION_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
+    (
+        "repealed 2535 regulation consultation",
+        re.compile(r"ระเบียบสำนักนายกรัฐมนตรีว่าด้วยการพัสดุ.*(?:2535|๒๕๓๕)"),
+    ),
+    (
+        "expired COVID-19 temporary relief consultation",
+        re.compile(
+            r"(?:โควิด|covid|โรคติดเชื้อไวรัสโคโรนา|ค่าปรับเป็นอัตราร้อยละ\s*0|"
+            r"มาตรการให้ความช่วยเหลือผู้ประกอบการ.*(?:แพร่ระบาด|โควิด))",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+
 def _normalize_text(text: str) -> str:
     norm = unicodedata.normalize("NFC", text or "")
     return re.sub(r"\s+", " ", norm).strip()
+
+
+def _is_consultation_doc(title: str, category: str = "", topic: str = "") -> bool:
+    t = _normalize_text(title).lower()
+    c = _normalize_text(category).lower()
+    topic_norm = _normalize_text(topic).lower()
+    # Never classify circular letters (/ว XXX) as individual consultation rulings
+    if re.search(r"/\s*ว\s*\d+", t):
+        return False
+    return (
+        "หารือ" in c
+        or "diagnosis_diag" in c
+        or "ข้อวินิจฉัย ข้อหารือ" in topic_norm
+        or t.startswith("ข้อหารือ")
+        or "ข้อวินิจฉัย ข้อหารือ" in t
+    )
 
 
 def load_custom_exclude_keywords(
@@ -159,6 +193,8 @@ def detect_excluded(
     *,
     enable_builtin: bool = True,
     custom_keywords: Sequence[str] = (),
+    category: str = "",
+    topic: str = "",
 ) -> Optional[str]:
     """Return a non-empty reason string if the document should be excluded from OCR, else None."""
     norm = _normalize_text(title)
@@ -208,6 +244,14 @@ def detect_excluded(
             if m:
                 snippet = m.group(0).strip()
                 return f"Excluded routine notice ({label}): {snippet[:60]}"
+
+    # 5. Legacy consultation rulings (repealed 2535 regulation / expired COVID-19 temporary relief)
+    if _is_consultation_doc(norm, category, topic):
+        for label, pattern in _LEGACY_CONSULTATION_PATTERNS:
+            m = pattern.search(norm)
+            if m:
+                snippet = m.group(0).strip()
+                return f"Excluded consultation ({label}): {snippet[:60]}"
 
     return None
 

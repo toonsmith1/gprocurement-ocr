@@ -871,5 +871,112 @@ class TestLegalLifecycleMechanisms(unittest.TestCase):
         self.assertIn("CIR-2563-bbbbbbbb", appeal.related)
 
 
+class TestConsultationLayerAndRadar(unittest.TestCase):
+    def test_detect_doc_type_consultation_vs_circular(self) -> None:
+        from src.brain.extractor import detect_doc_type, extract_year_be, make_neuron_id
+
+        self.assertEqual(
+            detect_doc_type("ข้อหารือแนวทางการสืบราคาโดยวิธีเฉพาะเจาะจง", "ข้อหารือ_กวจ"),
+            "ข้อหารือ กวจ.",
+        )
+        # Circular letter mentioning "ข้อหารือ" must stay หนังสือเวียน
+        self.assertEqual(
+            detect_doc_type("กค (กวจ) 0405.2/ว 999 ซักซ้อมความเข้าใจข้อหารือ", "เวียน_กวจ"),
+            "หนังสือเวียน",
+        )
+        yr = extract_year_be("ข้อหารือตาม พ.ร.บ. 2560", "2024-03-15", "พ.ร.บ. พ.ศ. 2560 มาตรา 56", prefer_doc_date=True)
+        self.assertEqual(yr, 2567)
+        self.assertTrue(make_neuron_id("ข้อหารือ กวจ.", yr, "11112222-0000-0000-0000-000000000000").startswith("CON-2567-"))
+
+    def test_layer7_links_and_auto_staleness_radar_severity(self) -> None:
+        from src.brain.graph import compute_cascade_stale_warnings, discover_deterministic_synapses, resolve_bidirectional_synapses
+
+        act = Neuron(
+            id="ACT-2560-aaaaaaaa", uuid="aaaaaaaa-0000-0000-0000-000000000000",
+            note_name="พ.ร.บ. 2560", title="พระราชบัญญัติการจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ พ.ศ. 2560",
+            category="พระราชบัญญัติ", doc_type="พ.ร.บ.", lang="th", status="active",
+            doc_no="", doc_date="2017-02-24", year_be=2560, edition=1, source_url="",
+            source_filename="", source_md_path="act.md", pages=30, content_hash="ha",
+            body_markdown="มาตรา 56", topics=["วิธีเฉพาะเจาะจง"],
+        )
+        reg = Neuron(
+            id="REG-2560-bbbbbbbb", uuid="bbbbbbbb-0000-0000-0000-000000000000",
+            note_name="ระเบียบ 2560", title="ระเบียบกระทรวงการคลังว่าด้วยการจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ พ.ศ. 2560",
+            category="ระเบียบ", doc_type="ระเบียบ", lang="th", status="active",
+            doc_no="", doc_date="2017-08-23", year_be=2560, edition=1, source_url="",
+            source_filename="", source_md_path="reg.md", pages=40, content_hash="hb",
+            body_markdown="ข้อ 183", cites_clauses=["ข้อ 183"], topics=["สัญญาและการบริหารสัญญา"],
+        )
+        reg_am = Neuron(
+            id="REG-2569-cccccccc", uuid="cccccccc-0000-0000-0000-000000000000",
+            note_name="ระเบียบ ฉบับที่ 3", title="ระเบียบกระทรวงการคลังว่าด้วยการจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ (ฉบับที่ 3) พ.ศ. 2569",
+            category="ระเบียบ", doc_type="ระเบียบ", lang="th", status="active",
+            doc_no="", doc_date="2026-02-01", year_be=2569, edition=3, source_url="",
+            source_filename="", source_md_path="reg3.md", pages=5, content_hash="hc",
+            body_markdown="แก้ไขข้อ 183", cites_clauses=["ข้อ 183"], topics=["สัญญาและการบริหารสัญญา"],
+            amends=["REG-2560-bbbbbbbb"],
+        )
+        dead_circ = Neuron(
+            id="CIR-2563-dddddddd", uuid="dddddddd-0000-0000-0000-000000000000",
+            note_name="ว 693", title="มาตรการให้ความช่วยเหลือช่วงโควิด",
+            category="เวียน_กวจ", doc_type="หนังสือเวียน", lang="th", status="cancelled",
+            doc_no="กค (กวจ) 0405.2/ว 693", doc_date="2020-12-01", year_be=2563, edition=None, source_url="",
+            source_filename="", source_md_path="c693.md", pages=2, content_hash="hd",
+            body_markdown="ค่าปรับร้อยละ 0", topics=["สัญญาและการบริหารสัญญา"],
+        )
+        guide_contract = Neuron(
+            id="GUIDE-CONTRACT-INSPECTION-2569", uuid="guide-contract",
+            note_name="คู่มือตรวจรับ", title="การบริหารสัญญาและการตรวจรับพัสดุภาครัฐ",
+            category="02_บทวิเคราะห์และคู่มือ", doc_type="บทวิเคราะห์และคู่มือ", lang="th", status="active",
+            doc_no="", doc_date="2026-01-01", year_be=2569, edition=None, source_url="",
+            source_filename="", source_md_path="g.md", pages=5, content_hash="hg",
+            body_markdown="ตรวจรับ ค่าปรับ", topics=["สัญญาและการบริหารสัญญา"],
+        )
+        con_crit = Neuron(
+            id="CON-2564-eeeeeeee", uuid="eeeeeeee-0000-0000-0000-000000000000",
+            note_name="ข้อหารือโควิด", title="ข้อหารือการคิดค่าปรับเป็นอัตราร้อยละ 0 ตาม ว 693",
+            category="ข้อหารือ_กวจ", doc_type="ข้อหารือ กวจ.", lang="th", status="active",
+            doc_no="กค (กวจ) 0405.2/11111", doc_date="2021-04-01", year_be=2564, edition=None, source_url="",
+            source_filename="", source_md_path="con1.md", pages=2, content_hash="he",
+            body_markdown="อ้างถึง ว 693 และข้อ 183 ระเบียบกระทรวงการคลังฯ",
+            cites_clauses=["ข้อ 183"], cites_circulars=["ว 693"], topics=["สัญญาและการบริหารสัญญา"],
+        )
+        con_2535 = Neuron(
+            id="CON-2569-ffffffff", uuid="ffffffff-0000-0000-0000-000000000000",
+            note_name="ข้อหารือ 2535", title="ข้อหารือตามระเบียบสำนักนายกรัฐมนตรีว่าด้วยการพัสดุ พ.ศ. 2535",
+            category="ข้อหารือ_กวจ", doc_type="ข้อหารือ กวจ.", lang="th", status="active",
+            doc_no="กค (กวจ) 0405.3/15390", doc_date="2026-04-29", year_be=2569, edition=None, source_url="",
+            source_filename="", source_md_path="con2.md", pages=2, content_hash="hf",
+            body_markdown="พิจารณาตามระเบียบสำนักนายกรัฐมนตรีว่าด้วยการพัสดุ พ.ศ. 2535",
+            topics=["สัญญาและการบริหารสัญญา"],
+        )
+
+        neurons = [act, reg, reg_am, dead_circ, guide_contract, con_crit, con_2535]
+        counts = discover_deterministic_synapses(neurons)
+        resolve_bidirectional_synapses(neurons)
+        flagged = compute_cascade_stale_warnings(neurons)
+
+        self.assertGreaterEqual(counts["consultation_links"], 2)
+        self.assertIn("GUIDE-CONTRACT-INSPECTION-2569", con_crit.related)
+        self.assertEqual(flagged, 2)
+
+        severities_crit = {w.get("severity") for w in con_crit.stale_warnings}
+        self.assertIn("critical", severities_crit)
+        self.assertIn("warning", severities_crit)
+        reasons_2535 = " ".join(w.get("reason", "") for w in con_2535.stale_warnings)
+        self.assertIn("2535", reasons_2535)
+        self.assertTrue(any(w.get("severity") == "critical" for w in con_2535.stale_warnings))
+
+    def test_web_scanner_contains_consultation_state9_layer(self) -> None:
+        from src.brain.web_scanner import _SCANNER_HTML_TEMPLATE
+
+        self.assertIn('id="toggleConsultPill"', _SCANNER_HTML_TEMPLATE)
+        self.assertIn("showConsultations = false", _SCANNER_HTML_TEMPLATE)
+        self.assertIn("v_state > 7.5 && v_state < 8.5", _SCANNER_HTML_TEMPLATE)
+        self.assertIn("v_state > 8.5", _SCANNER_HTML_TEMPLATE)
+        self.assertIn("stateVal = 9.0", _SCANNER_HTML_TEMPLATE)
+        self.assertIn("R_CON = 294", _SCANNER_HTML_TEMPLATE)
+
+
 if __name__ == "__main__":
     unittest.main()

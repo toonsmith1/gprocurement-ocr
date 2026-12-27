@@ -47,6 +47,7 @@ DEFAULT_OBSIDIAN_GRAPH_CONFIG: Dict[str, Any] = {
         {"query": "tag:#review/needs-check", "color": {"a": 1, "rgb": 16347926}},
         {"query": "tag:#status/superseded OR tag:#status/cancelled", "color": {"a": 1, "rgb": 14431557}},
         {"query": "tag:#type/กฎหมายที่เกี่ยวข้อง", "color": {"a": 1, "rgb": 440020}},
+        {"query": "tag:#type/ข้อหารือ กวจ.", "color": {"a": 1, "rgb": 439892}},
         {"query": "tag:#status/amended", "color": {"a": 1, "rgb": 14329120}},
         {"query": "tag:#status/active", "color": {"a": 1, "rgb": 1482068}},
         {"query": "path:99_System/Daily_Digest", "color": {"a": 1, "rgb": 9646826}},
@@ -277,21 +278,38 @@ def _render_memory_neuron(
             lines.append(f"> - **หมายเหตุ Override:** {neuron.override_reason or 'state/legal_overrides.yaml'}")
         lines.append("")
 
-    # Cascade / Stale Impact Warning Banner (for older circulars or orphaned child amendments)
+    # Consultation ruling scope caveat (individual factual ruling, not a general circular)
+    if neuron.doc_type == "ข้อหารือ กวจ.":
+        lines.append(
+            "> [!NOTE] ข้อหารือ กวจ. — ความเห็นเฉพาะข้อเท็จจริงของเรื่องนั้น "
+            "(ไม่ใช่หนังสือเวียนทั่วไป โปรดเทียบเคียงข้อเท็จจริงและกฎหมายปัจจุบันก่อนนำไปอ้างอิง)"
+        )
+        lines.append("")
+
+    # Cascade / Stale Impact Warning Banner (critical repealed basis vs amended warning)
     if neuron.stale_warnings:
-        lines.append("> [!CAUTION] แจ้งเตือนผลกระทบจากกฎหมายที่แก้ไขภายหลัง (Needs Review)")
-        for w in neuron.stale_warnings:
+        crit_warns = [w for w in neuron.stale_warnings if w.get("severity") == "critical"]
+        std_warns = [w for w in neuron.stale_warnings if w.get("severity") != "critical"]
+
+        def _fmt_warn_line(w: Dict[str, str]) -> str:
             ch_id = w.get("changer_id", "")
             law_id = w.get("law_id", "")
             ch_link = _wikilink(by_id[ch_id].note_name) if ch_id in by_id else (w.get("changer_title") or "-")
             law_link = _wikilink(by_id[law_id].note_name) if law_id in by_id else (w.get("law_title") or "-")
             if ch_id and ch_id in by_id:
-                lines.append(
-                    f"> - {w.get('reason', 'กฎหมายที่อ้างถึงมีการเปลี่ยนแปลงภายหลัง')}: {law_link} → **ตรวจสอบกับ {ch_link}**"
-                )
-            else:
-                lines.append(f"> - {w.get('reason', 'กฎหมายที่อ้างถึงถูกยกเลิกแล้ว')}: {law_link}")
-        lines.append("")
+                return f"> - {w.get('reason', 'กฎหมายที่อ้างถึงมีการเปลี่ยนแปลงภายหลัง')}: {law_link} → **ตรวจสอบกับ {ch_link}**"
+            return f"> - {w.get('reason', 'กฎหมายที่อ้างถึงถูกยกเลิกแล้ว')}: {law_link}"
+
+        if crit_warns:
+            lines.append("> [!DANGER] 🔴 เตือนฐานกฎหมาย/หนังสือเวียนที่อ้างอิงถูกยกเลิกหรือสิ้นผลแล้ว (Critical)")
+            for w in crit_warns:
+                lines.append(_fmt_warn_line(w))
+            lines.append("")
+        if std_warns:
+            lines.append("> [!CAUTION] 🟡 แจ้งเตือนผลกระทบจากกฎหมายที่แก้ไขภายหลัง (Needs Review)")
+            for w in std_warns:
+                lines.append(_fmt_warn_line(w))
+            lines.append("")
 
     # Chronological Amendment / Supersession Timeline
     if neuron.amended_by or neuron.superseded_by:
@@ -691,7 +709,7 @@ def _write_brain_map(vault_dir: Path, graph_data: Dict[str, Any], neurons: List[
         n.id
         for n in neurons
         if n.status in {"active", "amended"}
-        and n.doc_type not in {"พ.ร.บ.", "ระเบียบ", "กฎกระทรวง", "กฎหมายที่เกี่ยวข้อง", "บทวิเคราะห์และคู่มือ", "คำวินิจฉัยอุทธรณ์"}
+        and n.doc_type not in {"พ.ร.บ.", "ระเบียบ", "กฎกระทรวง", "กฎหมายที่เกี่ยวข้อง", "บทวิเคราะห์และคู่มือ", "คำวินิจฉัยอุทธรณ์", "ข้อหารือ กวจ."}
     ]
     if other_active:
         shown = other_active[:15]
@@ -719,6 +737,25 @@ def _write_brain_map(vault_dir: Path, graph_data: Dict[str, Any], neurons: List[
                 "> ⚖️ **ชั้นคดีอุทธรณ์ (แยกจากกฎหมายหลัก):** คำวินิจฉัยคณะกรรมการพิจารณาอุทธรณ์ฯ เชื่อมโยงอัตโนมัติตามประเด็น (`TOR`, `ล็อกสเปค`, `พิจารณาผล`, `ว 214`, `ว 78`, `ว 56`) และสรุปภาพรวมไว้ในหมวดบทวิเคราะห์ด้านล่าง",
                 "",
                 *_render_hub_table_rows(shown_appeals, by_id),
+                "",
+            ]
+        )
+
+    # 7.6 Consultation Rulings (ข้อหารือ กวจ. — separated layer with Auto-Staleness Radar)
+    consult_ids = [
+        n.id
+        for n in neurons
+        if n.status in {"active", "amended"} and n.doc_type == "ข้อหารือ กวจ."
+    ]
+    if consult_ids:
+        shown_consults = consult_ids[:10]
+        lines.extend(
+            [
+                f"## 7.6 ข้อหารือ กวจ. (Consultation Rulings — แสดงล่าสุด {len(shown_consults)} จาก {len(consult_ids)} เรื่อง)",
+                "",
+                "> 💬 **ชั้นข้อหารือ กวจ. (ความเห็นเฉพาะข้อเท็จจริง):** เชื่อมโยงอัตโนมัติเข้ากับกฎหมายหลัก/หนังสือเวียน/คู่มือ พร้อม Auto-Staleness Radar ตรวจจับ 🔴 ฐานกฎหมายที่ยกเลิก (รวม 2535/โควิด) และ 🟡 กฎหมายที่แก้ไขภายหลัง",
+                "",
+                *_render_hub_table_rows(shown_consults, by_id),
                 "",
             ]
         )

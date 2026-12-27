@@ -63,17 +63,27 @@ def _priority_key(n: Neuron):
     )
 
 
-def cmd_next(limit: int, out_path: Optional[Path], output_dir: Optional[Path]) -> int:
+CASE_LAW_DOC_TYPES = {"บทวิเคราะห์และคู่มือ", "คำวินิจฉัยอุทธรณ์", "ข้อหารือ กวจ."}
+
+
+def cmd_next(
+    limit: int,
+    out_path: Optional[Path],
+    output_dir: Optional[Path],
+    *,
+    include_case_law: bool = False,
+) -> int:
     cfg = _default_config(output_dir)
     neurons = load_neurons_from_project(cfg)
     cache = EnrichmentCache(cfg.enrichment_cache_file)
 
+    skipped_types = {"บทวิเคราะห์และคู่มือ"} if include_case_law else CASE_LAW_DOC_TYPES
     unenriched = [
         n
         for n in neurons
         if n.status != "cancelled"
         and n.lang == "th"
-        and n.doc_type != "บทวิเคราะห์และคู่มือ"
+        and n.doc_type not in skipped_types
         and n.body_markdown.strip()
         and cache.get(n.uuid, n.content_hash) is None
     ]
@@ -84,6 +94,7 @@ def cmd_next(limit: int, out_path: Optional[Path], output_dir: Optional[Path]) -
         "total_neurons": len(neurons),
         "unenriched_remaining": len(unenriched),
         "selected_count": len(selected),
+        "include_case_law": include_case_law,
         "controlled_topics": list(CONTROLLED_TOPICS),
         "documents": [
             {
@@ -160,6 +171,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_next.add_argument("--limit", type=int, default=5)
     p_next.add_argument("--out", type=Path, default=None)
     p_next.add_argument("--output-dir", type=Path, default=None)
+    p_next.add_argument(
+        "--include-case-law",
+        action="store_true",
+        help="Include คำวินิจฉัยอุทธรณ์ and ข้อหารือ กวจ. in the queue (skipped by default).",
+    )
 
     p_apply = sub.add_parser("apply", help="Validate & merge enrichment JSON into state/brain_enrichment.json")
     p_apply.add_argument("json_file", type=Path)
@@ -168,7 +184,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     args = parser.parse_args(argv)
     if args.cmd == "next":
-        return cmd_next(args.limit, args.out, args.output_dir)
+        return cmd_next(args.limit, args.out, args.output_dir, include_case_law=args.include_case_law)
     return cmd_apply(args.json_file, args.model, args.output_dir)
 
 

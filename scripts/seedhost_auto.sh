@@ -59,6 +59,8 @@ read_env_var() {
   fi
 }
 
+AUTO_GIT_PULL="${AUTO_GIT_PULL:-$(read_env_var AUTO_GIT_PULL)}"
+AUTO_GIT_PULL="${AUTO_GIT_PULL:-false}"
 RCLONE_DEST="${RCLONE_DEST:-$(read_env_var RCLONE_DEST)}"
 RCLONE_DEST="${RCLONE_DEST:-gdrive:gprocurement-ocr}"
 AUTO_RUN_LIMIT="${AUTO_RUN_LIMIT:-$(read_env_var AUTO_RUN_LIMIT)}"
@@ -74,7 +76,16 @@ if [[ ! -x "${PYTHON_BIN}" ]]; then
 fi
 
 echo "========================================================================"
-echo "[$(timestamp)] START Seedhost automation (timeout=${REQ_TIMEOUT}s, retries=${RETRIES}, dest=${RCLONE_DEST})"
+echo "[$(timestamp)] START Seedhost automation (timeout=${REQ_TIMEOUT}s, retries=${RETRIES}, auto_pull=${AUTO_GIT_PULL}, dest=${RCLONE_DEST})"
+
+if [[ "${AUTO_GIT_PULL}" == "true" ]]; then
+  if git diff --quiet && git diff --cached --quiet; then
+    echo "[$(timestamp)] [GIT] Pulling latest origin/main (--ff-only) ..."
+    git fetch origin main && git pull --ff-only origin main || echo "[$(timestamp)] [WARN] git pull failed; continuing with local code."
+  else
+    echo "[$(timestamp)] [WARN] Skipping AUTO_GIT_PULL because tracked files have local changes."
+  fi
+fi
 
 # Step 1: Crawl + OCR new PDFs (pass --no-sync since Step 2 below handles rclone logging)
 RUN_ARGS=(--no-sync)

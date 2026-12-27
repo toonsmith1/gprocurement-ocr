@@ -177,6 +177,7 @@ DOC_TYPE_PREFIX: Dict[str, str] = {
     "คู่มือ": "MAN",
     "กฎหมายที่เกี่ยวข้อง": "LAW",
     "คำวินิจฉัยอุทธรณ์": "APL",
+    "ข้อหารือ กวจ.": "CON",
     "เอกสารอื่น": "DOC",
 }
 
@@ -212,6 +213,13 @@ def detect_doc_type(title: str, category: str) -> str:
         or t.startswith("คำวินิจฉัยอุทธรณ์")
     ):
         return "คำวินิจฉัยอุทธรณ์"
+    if (
+        "หารือ" in c
+        or "diagnosis_diag" in c
+        or t.startswith("ข้อหารือ")
+        or "ข้อวินิจฉัย ข้อหารือ" in t
+    ) and not re.search(r"/\s*ว\s*\d+", t):
+        return "ข้อหารือ กวจ."
     if "เวียน" in c or "circular" in c or re.search(r"กค\s*04\d+", t) or re.search(r"/\s*ว\s*\d+", t):
         return "หนังสือเวียน"
     if "กฎกระทรวง" in t or "ministerial regulation" in t or "ministerial" in c:

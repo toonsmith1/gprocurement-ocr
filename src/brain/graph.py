@@ -29,6 +29,7 @@ from .models import (
     Neuron,
     make_canonical_note_name,
     parse_markdown_frontmatter,
+    thai_to_arabic_digits,
     write_text_atomic,
 )
 
@@ -163,7 +164,12 @@ def load_neurons_from_project(config: BrainConfig) -> List[Neuron]:
 
             doc_type = detect_doc_type(title, category)
             lang = detect_language(title, body)
-            year_be = extract_year_be(title, doc_date, body, prefer_doc_date=(doc_type == "คำวินิจฉัยอุทธรณ์"))
+            year_be = extract_year_be(
+                title,
+                doc_date,
+                body,
+                prefer_doc_date=(doc_type in {"คำวินิจฉัยอุทธรณ์", "ข้อหารือ กวจ."}),
+            )
             edition = extract_edition(title, body)
             neuron_id = make_neuron_id(doc_type, year_be, uuid)
             note_name = _unique_note_name(title, uuid)
@@ -258,7 +264,12 @@ def load_neurons_from_project(config: BrainConfig) -> List[Neuron]:
 
         doc_type = detect_doc_type(title, category)
         lang = detect_language(title, "")
-        year_be = extract_year_be(title, doc_date, "", prefer_doc_date=(doc_type == "คำวินิจฉัยอุทธรณ์"))
+        year_be = extract_year_be(
+            title,
+            doc_date,
+            "",
+            prefer_doc_date=(doc_type in {"คำวินิจฉัยอุทธรณ์", "ข้อหารือ กวจ."}),
+        )
         edition = extract_edition(title, "")
         neuron_id = make_neuron_id(doc_type, year_be, uuid)
         note_name = _unique_note_name(title, uuid)
@@ -604,6 +615,7 @@ def discover_deterministic_synapses(neurons: List[Neuron]) -> Dict[str, int]:
         "sibling_section_links": 0,
         "related_law_links": 0,
         "appeal_case_links": 0,
+        "consultation_links": 0,
     }
 
     def _add_unique(lst: List[str], val: str) -> bool:
@@ -1086,8 +1098,91 @@ def discover_deterministic_synapses(neurons: List[Neuron]) -> Dict[str, int]:
                 if tid != ap.id and _add_unique(ap.related, tid):
                     counts["appeal_case_links"] += 1
 
+    # 7. Consultation Rulings Auto-Linker (ข้อหารือ กวจ. -> Core Laws & Master Guides)
+    #    Guarantees zero isolated consultation nodes by linking every Thai ข้อหารือ กวจ.
+    #    to cited พ.ร.บ. 2560 / ระเบียบฯ 2560 and matching practical Master Guides.
+    consult_neurons = [
+        n for n in neurons
+        if n.doc_type == "ข้อหารือ กวจ." and n.lang == "th" and n.status in {"active", "amended"}
+    ]
+    if consult_neurons:
+        by_id_local: Dict[str, Neuron] = {n.id: n for n in neurons}
+        guide_cues: Tuple[Tuple[str, Tuple[str, ...], Tuple[str, ...]], ...] = (
+            (
+                "GUIDE-CONTRACT-INSPECTION-2569",
+                ("การตรวจรับพัสดุและผู้ตรวจรับ", "สัญญาและการบริหารสัญญา"),
+                ("ตรวจรับ", "ค่าปรับ", "งดหรือลดค่าปรับ", "บอกเลิกสัญญา", "แก้ไขสัญญา", "ขยายระยะเวลา", "หลักประกันสัญญา"),
+            ),
+            (
+                "GUIDE-COMMITTEES-RULES-2569",
+                (),
+                ("คณะกรรมการ", "มีส่วนได้เสีย", "แต่งตั้งคณะกรรมการ", "ข้อห้าม"),
+            ),
+            (
+                "GUIDE-PARCELS-MANAGE-2569",
+                ("การจำหน่ายพัสดุและควบคุมพัสดุ",),
+                ("จำหน่ายพัสดุ", "ควบคุมพัสดุ", "ตรวจสอบพัสดุประจำปี", "ครุภัณฑ์ชำรุด"),
+            ),
+            (
+                "GUIDE-SUB-CONTRACT-2569",
+                (),
+                ("จ้างช่วง", "ผู้รับจ้างช่วง"),
+            ),
+            (
+                "GUIDE-ASSIGN-CLAIM-2562",
+                (),
+                ("โอนสิทธิเรียกร้อง", "รับโอนสิทธิ", "ผู้รับโอนสิทธิ"),
+            ),
+            (
+                "GUIDE-APPEAL-CASELAW-2569",
+                ("การอุทธรณ์และร้องเรียน",),
+                ("อุทธรณ์", "tor", "ล็อกสเปค", "คุณลักษณะเฉพาะ"),
+            ),
+            (
+                "GUIDE-ADMINCOURT-2560-2569",
+                ("การอุทธรณ์และร้องเรียน", "สัญญาและการบริหารสัญญา"),
+                ("ศาลปกครอง", "คำพิพากษา", "ล็อกสเปค", "บอกเลิกสัญญา"),
+            ),
+        )
+        for cn in consult_neurons:
+            cn_title = thai_to_arabic_digits(cn.title or "")
+            cn_sample = thai_to_arabic_digits(f"{cn_title}\n{(cn.body_markdown or '')[:4500]}")
+            cn_lower = cn_sample.lower()
+            cn_topics = set(cn.topics)
+            targets = []
+
+            if primary_act is not None and (
+                cn.cites_sections
+                or "พระราชบัญญัติการจัดซื้อจัดจ้าง" in cn_sample
+                or "พ.ร.บ.จัดซื้อจัดจ้าง" in cn_sample
+                or "มาตรา " in cn_sample
+            ):
+                targets.append(primary_act.id)
+            if reg_2560 is not None and (
+                cn.cites_clauses
+                or "ระเบียบกระทรวงการคลัง" in cn_sample
+                or "ข้อ " in cn_sample
+            ):
+                targets.append(reg_2560.id)
+
+            for gid, topic_match, kw_match in guide_cues:
+                if gid not in by_id_local:
+                    continue
+                if any(t in cn_topics for t in topic_match) or any(kw in cn_lower for kw in kw_match):
+                    targets.append(gid)
+
+            if not targets:
+                if reg_2560 is not None:
+                    targets.append(reg_2560.id)
+                elif primary_act is not None:
+                    targets.append(primary_act.id)
+
+            for tid in dict.fromkeys(targets):
+                if tid != cn.id and _add_unique(cn.related, tid):
+                    counts["consultation_links"] += 1
+
     logger.info(
-        "Discovered deterministic synapses: family_amends=%d, circular_citations=%d, circular_repeals=%d, core_law_anchors=%d, sibling_clause_links=%d, sibling_section_links=%d, related_law_links=%d, appeal_case_links=%d",
+        "Discovered deterministic synapses: family_amends=%d, circular_citations=%d, circular_repeals=%d, core_law_anchors=%d, sibling_clause_links=%d, sibling_section_links=%d, related_law_links=%d, appeal_case_links=%d, consultation_links=%d",
         counts["family_amends"],
         counts["circular_citations"],
         counts["circular_repeals"],
@@ -1096,6 +1191,7 @@ def discover_deterministic_synapses(neurons: List[Neuron]) -> Dict[str, int]:
         counts["sibling_section_links"],
         counts["related_law_links"],
         counts["appeal_case_links"],
+        counts["consultation_links"],
     )
     return counts
 
@@ -1426,11 +1522,11 @@ def apply_legal_overrides(neurons: List[Neuron], overrides_file: Optional[Path])
 
 
 def compute_cascade_stale_warnings(neurons: List[Neuron]) -> int:
-    """Flag older active circulars & child amendments affected by newer legal changes.
+    """Flag older active circulars, consultations & child amendments affected by newer legal changes.
 
-    Non-destructive: never deletes or cancels old circulars automatically, but attaches
-    structured stale_warnings so humans and AI agents verify whether the circular's
-    interpretation still holds under the amended/new law.
+    Non-destructive: never deletes or cancels old circulars/consultations automatically, but attaches
+    structured stale_warnings (with severity="critical" | "warning") so humans and AI agents verify
+    whether an interpretation still holds under the current law.
     """
     by_id: Dict[str, Neuron] = {n.id: n for n in neurons}
     for n in neurons:
@@ -1442,6 +1538,38 @@ def compute_cascade_stale_warnings(neurons: List[Neuron]) -> int:
         for n in neurons
         if n.doc_type in core_types and (n.amended_by or n.superseded_by or n.status == "cancelled")
     ]
+
+    # Map Thai circular short numbers ("ว 452") to matching circular neurons for Case 3
+    circ_by_num: Dict[int, List[Neuron]] = {}
+    thai_reg_2560 = next(
+        (
+            x
+            for x in neurons
+            if x.doc_type == "ระเบียบ"
+            and x.lang == "th"
+            and x.status in {"active", "amended"}
+            and "กระทรวงการคลัง" in x.title
+            and x.year_be == 2560
+            and (x.edition is None or x.edition <= 1)
+        ),
+        None,
+    )
+    reg_2560_id = thai_reg_2560.id if thai_reg_2560 else ""
+    reg_2560_title = thai_reg_2560.title if thai_reg_2560 else "ระเบียบกระทรวงการคลังฯ พ.ศ. 2560"
+
+    for x in neurons:
+        if x.doc_type == "หนังสือเวียน" and x.lang == "th":
+            m_no = re.search(r"ว\.?\s*(\d{1,4})\b", thai_to_arabic_digits(x.doc_no or ""))
+            if m_no:
+                circ_by_num.setdefault(int(m_no.group(1)), []).append(x)
+
+    legacy_2535_re = re.compile(r"ระเบียบสำนักนายกรัฐมนตรีว่าด้วยการพัสดุ.*(?:2535|๒๕๓๕)")
+    covid_relief_re = re.compile(
+        r"(?:ค่าปรับเป็นอัตราร้อยละ\s*0|มาตรการให้ความช่วยเหลือผู้ประกอบการ.*(?:โควิด|แพร่ระบาด)|"
+        r"โรคติดเชื้อไวรัสโคโรนา.*(?:ช่วยเหลือ|ค่าปรับ|ขยายระยะเวลา))",
+        re.IGNORECASE,
+    )
+    covid_circ_nums = {693, 171, 645}
 
     total_flagged = 0
 
@@ -1467,11 +1595,12 @@ def compute_cascade_stale_warnings(neurons: List[Neuron]) -> int:
                             "changer_id": repl_id,
                             "changer_title": repl_title,
                             "reason": "กฎหมายแม่บทที่ฉบับนี้แก้ไขเพิ่มเติมถูกยกเลิก/แทนที่แล้ว",
+                            "severity": "critical",
                         }
                     )
 
-        # Case 2: Older circular referencing a core law or clause changed later
-        if n.doc_type == "หนังสือเวียน":
+        # Case 2: Older circular or consultation referencing a core law or clause changed later
+        if n.doc_type in {"หนังสือเวียน", "ข้อหารือ กวจ."}:
             n_clauses = set(n.cites_clauses)
             n_sections = set(n.cites_sections)
             n_topics = set(n.topics)
@@ -1516,8 +1645,99 @@ def compute_cascade_stale_warnings(neurons: List[Neuron]) -> int:
                                     "changer_id": ch.id,
                                     "changer_title": ch.title,
                                     "reason": trigger_reason,
+                                    "severity": "critical" if is_full_supersede else "warning",
                                 }
                             )
+
+        # Case 3: Dedicated Auto-Staleness Radar for ข้อหารือ กวจ.
+        if n.doc_type == "ข้อหารือ กวจ.":
+            # (a) Directly linked cancelled/superseded circulars
+            for rid in n.related:
+                rel = by_id.get(rid)
+                if rel and rel.doc_type == "หนังสือเวียน" and rel.status in {"cancelled", "superseded"}:
+                    repl_id = rel.superseded_by[-1] if rel.superseded_by else ""
+                    repl_title = by_id[repl_id].title if repl_id in by_id else ""
+                    key = (rel.id, repl_id or "cancelled")
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        n.stale_warnings.append(
+                            {
+                                "law_id": rel.id,
+                                "law_title": rel.title,
+                                "changer_id": repl_id,
+                                "changer_title": repl_title,
+                                "reason": "อ้างอิงหนังสือเวียนที่ถูกยกเลิก/แทนที่แล้ว",
+                                "severity": "critical",
+                            }
+                        )
+
+            # (a2) Cited short circular numbers where ALL matching circulars are cancelled/superseded
+            cited_nums: Set[int] = set()
+            for c_ref in n.cites_circulars:
+                m_c = re.search(r"ว\.?\s*(\d{1,4})\b", thai_to_arabic_digits(str(c_ref)))
+                if not m_c:
+                    continue
+                c_num = int(m_c.group(1))
+                cited_nums.add(c_num)
+                matches = circ_by_num.get(c_num) or []
+                if matches and all(m.status in {"cancelled", "superseded"} for m in matches):
+                    dead_c = matches[0]
+                    repl_id = dead_c.superseded_by[-1] if dead_c.superseded_by else ""
+                    repl_title = by_id[repl_id].title if repl_id in by_id else ""
+                    key = (dead_c.id, repl_id or "cancelled")
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        n.stale_warnings.append(
+                            {
+                                "law_id": dead_c.id,
+                                "law_title": dead_c.title,
+                                "changer_id": repl_id,
+                                "changer_title": repl_title,
+                                "reason": f"อ้างอิงหนังสือเวียน ว {c_num} ซึ่งถูกยกเลิก/แทนที่แล้ว",
+                                "severity": "critical",
+                            }
+                        )
+
+            # (b) Repealed ระเบียบสำนักนายกรัฐมนตรีว่าด้วยการพัสดุ พ.ศ. 2535
+            title_norm = thai_to_arabic_digits(n.title or "")
+            head_norm = thai_to_arabic_digits((n.body_markdown or "")[:3500])
+            title_or_head = f"{title_norm}\n{head_norm}"
+            if legacy_2535_re.search(title_or_head) and (
+                legacy_2535_re.search(title_norm)
+                or not re.search(r"(?:พระราชบัญญัติการจัดซื้อจัดจ้าง|พ\.ร\.บ\.จัดซื้อจัดจ้าง)", head_norm)
+            ):
+                key = ("LEGACY-REG-2535", reg_2560_id or "repealed")
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    n.stale_warnings.append(
+                        {
+                            "law_id": "LEGACY-REG-2535",
+                            "law_title": "ระเบียบสำนักนายกรัฐมนตรีว่าด้วยการพัสดุ พ.ศ. 2535 (ยกเลิกแล้ว)",
+                            "changer_id": reg_2560_id,
+                            "changer_title": reg_2560_title,
+                            "reason": "อ้างอิงระเบียบสำนักนายกรัฐมนตรีว่าด้วยการพัสดุ พ.ศ. 2535 ซึ่งถูกยกเลิกแล้ว",
+                            "severity": "critical",
+                        }
+                    )
+
+            # (c) Expired COVID-19 temporary relief measures / circulars (ว 693, ว 171, ว 645)
+            has_covid_circ = bool(cited_nums.intersection(covid_circ_nums)) or bool(
+                re.search(r"ว\.?\s*(?:693|171|645)\b", title_or_head)
+            )
+            if covid_relief_re.search(title_or_head) or has_covid_circ:
+                key = ("LEGACY-COVID-RELIEF", "expired")
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    n.stale_warnings.append(
+                        {
+                            "law_id": "LEGACY-COVID-RELIEF",
+                            "law_title": "มาตรการช่วยเหลือผู้ประกอบการช่วงโควิด-19 ชั่วคราว",
+                            "changer_id": "",
+                            "changer_title": "",
+                            "reason": "เกี่ยวข้องกับมาตรการช่วยเหลือช่วงโควิด-19 ชั่วคราว (สิ้นสุดระยะเวลาบังคับใช้แล้ว)",
+                            "severity": "critical",
+                        }
+                    )
 
         if n.stale_warnings:
             total_flagged += 1

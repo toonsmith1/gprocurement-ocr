@@ -5,11 +5,12 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Optional, Sequence, Tuple
 
 from dotenv import load_dotenv
 
 from .exclude import load_custom_exclude_keywords
+from .urls_loader import normalize_year_to_ce
 
 
 def _parse_bool(value: Optional[str], default: bool = False) -> bool:
@@ -34,6 +35,16 @@ def _parse_int(value: Optional[str], default: int) -> int:
         return int(value.strip())
     except ValueError:
         return default
+
+
+def _parse_tiers(value: Optional[Sequence[str] | str], default: Tuple[str, ...] = ("KEEP_CORE", "KEEP_CHECK")) -> Tuple[str, ...]:
+    if value is None:
+        return default
+    if isinstance(value, str):
+        parts = [p.strip().upper() for p in value.split(",") if p.strip()]
+    else:
+        parts = [str(p).strip().upper() for p in value if str(p).strip()]
+    return tuple(dict.fromkeys(parts)) if parts else default
 
 
 @dataclass
@@ -70,6 +81,9 @@ class Config:
 
     dry_run: bool = False
     limit: Optional[int] = None
+    min_year_ce: Optional[int] = None
+    triage_file: Optional[Path] = None
+    triage_tiers: Tuple[str, ...] = ("KEEP_CORE", "KEEP_CHECK")
 
     @property
     def cancelled_index_path(self) -> Path:
@@ -106,6 +120,9 @@ def load_config(
     limit: Optional[int] = None,
     disable_exclude: bool = False,
     disable_sync: bool = False,
+    min_year: Optional[int] = None,
+    triage_file: Optional[Path] = None,
+    triage_tiers: Optional[Sequence[str] | str] = None,
 ) -> Config:
     """Load runtime configuration from .env and environment variables."""
     env_path = env_file if env_file is not None else (project_root / ".env")
@@ -144,6 +161,20 @@ def load_config(
     rclone_auto_sync = False if disable_sync else _parse_bool(os.getenv("RCLONE_AUTO_SYNC"), default=True)
     rclone_dest = (os.getenv("RCLONE_DEST") or "").strip()
 
+    raw_min_year: Optional[int | str] = min_year if min_year is not None else os.getenv("MIN_YEAR")
+    min_year_ce = normalize_year_to_ce(raw_min_year) if raw_min_year not in (None, "") else None
+
+    if triage_file is not None:
+        resolved_triage_file: Optional[Path] = _resolve_path(project_root, str(triage_file))
+    else:
+        env_triage = (os.getenv("TRIAGE_FILE") or "").strip()
+        resolved_triage_file = _resolve_path(project_root, env_triage) if env_triage else None
+
+    resolved_tiers = _parse_tiers(
+        triage_tiers if triage_tiers is not None else os.getenv("CONSULT_TRIAGE_TIERS"),
+        default=("KEEP_CORE", "KEEP_CHECK"),
+    )
+
     return Config(
         project_root=project_root,
         urls_file=urls_path,
@@ -173,4 +204,7 @@ def load_config(
         rclone_dest=rclone_dest,
         dry_run=dry_run,
         limit=limit,
+        min_year_ce=min_year_ce,
+        triage_file=resolved_triage_file,
+        triage_tiers=resolved_tiers,
     )

@@ -542,5 +542,119 @@ class TestRcloneAutoSync(unittest.TestCase):
             self.assertEqual(called_cmd[:4], ["/usr/bin/rclone", "copy", str(out_dir), "gdrive:gprocurement-ocr"])
 
 
+class TestPortalPaginationAndConsultFilters(unittest.TestCase):
+    def test_resolve_portal_url_prevents_p0_nesting_and_strips_fragment(self) -> None:
+        from src.crawler import _resolve_portal_url
+
+        cur = "https://www.gprocurement.go.th/wps/portal/egp/Regulation/Diagnosis_Diag_Committee/!ut/p/z1/abc/p0/IZ7_XYZ=2/#top"
+        nxt = "p0/IZ7_XYZ=3/"
+        resolved = _resolve_portal_url(cur, nxt)
+        self.assertEqual(
+            resolved,
+            "https://www.gprocurement.go.th/wps/portal/egp/Regulation/Diagnosis_Diag_Committee/!ut/p/z1/abc/p0/IZ7_XYZ=3/",
+        )
+        self.assertEqual(resolved.count("/p0/"), 1)
+        self.assertNotIn("#", resolved)
+
+    def test_urls_loader_supports_min_year_option(self) -> None:
+        from src.urls_loader import load_urls, normalize_year_to_ce
+
+        self.assertEqual(normalize_year_to_ce(2567), 2024)
+        self.assertEqual(normalize_year_to_ce("2024"), 2024)
+        self.assertIsNone(normalize_year_to_ce(""))
+
+        with tempfile.TemporaryDirectory() as td:
+            uf = Path(td) / "urls.txt"
+            uf.write_text(
+                "ข้อหารือ_กวจ | https://www.gprocurement.go.th/wps/portal/egp/Regulation/Diagnosis_Diag_Committee/ | min_year=2567\n"
+                "https://www.gprocurement.go.th/wps/portal/egp/Regulation/ministerial_regulations/\n",
+                encoding="utf-8",
+            )
+            targets = load_urls(uf)
+        self.assertEqual(len(targets), 2)
+        self.assertEqual(targets[0].min_year_ce, 2024)
+        self.assertIsNone(targets[1].min_year_ce)
+
+    def test_exclude_group5_only_hits_consultations_not_circulars(self) -> None:
+        from src.exclude import detect_excluded
+
+        t2535 = "ข้อหารือแนวทางปฏิบัติตามระเบียบสำนักนายกรัฐมนตรีว่าด้วยการพัสดุ พ.ศ. 2535"
+        self.assertIsNotNone(detect_excluded(t2535, category="ข้อหารือ_กวจ"))
+        # Circular letter (/ว XXX) must NEVER be excluded by Group 5
+        t_circ = "กค (กวจ) 0405.2/ว 123 ซ้อมความเข้าใจมาตรการให้ความช่วยเหลือผู้ประกอบการโควิด"
+        self.assertIsNone(detect_excluded(t_circ, category="ข้อหารือ_กวจ"))
+        # Consultation mentioning COVID temporary relief IS excluded
+        t_covid = "ข้อหารือการคิดค่าปรับเป็นอัตราร้อยละ 0 ในช่วงสถานการณ์โรคติดเชื้อไวรัสโคโรนา 2019"
+        self.assertIsNotNone(detect_excluded(t_covid, category="ข้อหารือ_กวจ", topic="ข้อวินิจฉัย ข้อหารือ"))
+        # Foundational early 2560-Act consultation MUST NOT be excluded
+        t_keep = "ข้อหารือการสืบราคาโดยวิธีเฉพาะเจาะจง และความหมายของคำว่าไม่ได้ผลดี"
+        self.assertIsNone(detect_excluded(t_keep, category="ข้อหารือ_กวจ"))
+
+    def test_crawl_category_early_stop_after_two_older_pages(self) -> None:
+        from src.crawler import GProcurementCrawler
+
+        def make_html(page: int, date_str: str, next_href: str | None) -> str:
+            uid = f"00000000-0000-0000-0000-00000000000{page}"
+            nxt = f'<a id="wcm_nextPage" href="{next_href}">&gt;</a>' if next_href else ""
+            return f"""
+            <html><body>
+              <table><tr>
+                <td>ที่ กค (กวจ) 0405.2/{page}</td>
+                <td><script>setFullDateByLocale('{date_str}')</script></td>
+                <td>ข้อหารือทดสอบหน้าที่ {page}</td>
+                <td>ข้อวินิจฉัย ข้อหารือ</td>
+                <td><a href="/wps/wcm/connect/{uid}/doc{page}.pdf">PDF</a></td>
+              </tr></table>
+              <div class="pager-outer">{nxt}</div>
+            </body></html>
+            """
+
+        pages = {
+            "https://example.test/start/": make_html(1, "2024-05-01", "p0/page=2/"),
+            "https://example.test/start/p0/page=2/": make_html(2, "2023-11-01", "p0/page=3/"),
+            "https://example.test/start/p0/page=3/": make_html(3, "2023-06-01", "p0/page=4/"),
+            "https://example.test/start/p0/page=4/": make_html(4, "2022-01-01", None),
+        }
+
+        class FakeResp:
+            def __init__(self, url: str, text: str) -> None:
+                self.url = url
+                self.text = text
+                self.encoding = "utf-8"
+                self.apparent_encoding = "utf-8"
+
+        crawler = GProcurementCrawler(delay_min=0, delay_max=0)
+        with patch.object(crawler, "_request_with_retry", side_effect=lambda u, **kw: FakeResp(u, pages[u])):
+            res = crawler.crawl_category("ข้อหารือ_กวจ", "https://example.test/start/", min_year_ce=2024)
+
+        self.assertEqual(res.pages_crawled, 3)  # stops after pages 2 & 3 are both older than 2024
+        self.assertFalse(res.items[0].is_excluded)
+        self.assertTrue(res.items[1].is_excluded)
+        self.assertTrue(res.items[2].is_excluded)
+
+    def test_triage_filter_prioritizes_keep_core_first(self) -> None:
+        from run import _apply_triage_filter
+        from src.crawler import DocumentItem
+
+        def mk(uid: str, title: str) -> DocumentItem:
+            return DocumentItem(
+                uuid=uid, category="ข้อหารือ_กวจ", title=title, doc_no="", doc_date="2020-01-01",
+                topic="ข้อวินิจฉัย ข้อหารือ", filename="a.pdf", pdf_url="https://x/a.pdf",
+                page_num=1, source_page_url="https://x/",
+            )
+
+        items = [mk("u1", "old 2535"), mk("u2", "check case"), mk("u3", "core principle")]
+        tmap = {
+            "u1": {"tier": "SKIP_EXPIRED", "reason": "2535"},
+            "u2": {"tier": "KEEP_CHECK", "reason": "narrow"},
+            "u3": {"tier": "KEEP_CORE", "reason": "landmark"},
+        }
+        out = _apply_triage_filter(items, tmap, ("KEEP_CORE", "KEEP_CHECK"))
+        self.assertEqual([it.uuid for it in out], ["u3", "u2", "u1"])
+        self.assertIsNone(out[0].excluded_reason)
+        self.assertIsNotNone(out[2].excluded_reason)
+        self.assertIn("Triage SKIP_EXPIRED", out[2].excluded_reason or "")
+
+
 if __name__ == "__main__":
     unittest.main()

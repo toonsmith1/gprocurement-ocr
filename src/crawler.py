@@ -11,7 +11,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Sequence, Set, Tuple
-from urllib.parse import unquote_plus, urljoin
+from urllib.parse import unquote_plus, urldefrag, urljoin
 
 import requests
 from bs4 import BeautifulSoup, Tag
@@ -138,6 +138,27 @@ def _extract_title_from_row(row: Tag, download_td: Optional[Tag], fallback_filen
     return title, title_td, doc_no, doc_date, topic
 
 
+def _resolve_portal_url(current_url: str, href: str) -> str:
+    """Resolve WebSphere Portal pagination href without recursively nesting p0/.../p0/..."""
+    base = urldefrag(current_url)[0]
+    cleaned_href = href.strip()
+    if cleaned_href.startswith(("p0/", "./p0/")):
+        base = re.sub(r"/p0/.*$", "/", base)
+    return urldefrag(urljoin(base, cleaned_href))[0]
+
+
+def _extract_doc_year_ce(doc_date: str) -> Optional[int]:
+    """Parse leading 4-digit year from doc_date and normalize BE (>= 2400) to CE."""
+    s = (doc_date or "").strip()
+    if len(s) >= 4 and s[:4].isdigit():
+        y = int(s[:4])
+        if y >= 2400:
+            return y - 543
+        if 1900 <= y < 2400:
+            return y
+    return None
+
+
 def parse_page_items(
     html: str,
     page_url: str,
@@ -146,6 +167,7 @@ def parse_page_items(
     *,
     exclude_routine_notices: bool = True,
     custom_exclude_keywords: Sequence[str] = (),
+    min_year_ce: Optional[int] = None,
 ) -> Tuple[List[DocumentItem], int]:
     """Parse all PDF document items from a single listing page HTML."""
     soup = BeautifulSoup(html, "html.parser")
@@ -206,7 +228,13 @@ def parse_page_items(
                 title=title,
                 enable_builtin=exclude_routine_notices,
                 custom_keywords=custom_exclude_keywords,
+                category=category,
+                topic=topic,
             )
+        if cancelled_reason is None and excluded_reason is None and min_year_ce is not None:
+            doc_year_ce = _extract_doc_year_ce(doc_date)
+            if doc_year_ce is not None and doc_year_ce < min_year_ce:
+                excluded_reason = f"Older than min_year ({min_year_ce + 543}/{min_year_ce}): {doc_date}"
 
         items.append(
             DocumentItem(
@@ -229,7 +257,7 @@ def parse_page_items(
 
 
 def find_next_page_url(html: str, current_url: str) -> Optional[str]:
-    """Find the next-page pagination link and resolve it with urljoin."""
+    """Find the next-page pagination link and resolve it safely for WebSphere Portal."""
     soup = BeautifulSoup(html, "html.parser")
 
     # Prefer searching inside pagination containers first
@@ -243,7 +271,7 @@ def find_next_page_url(html: str, current_url: str) -> Optional[str]:
             if a_id.endswith("_nextPage") or a_id.lower() == "nextpage":
                 href = str(a["href"]).strip()
                 if href and href != "#":
-                    return urljoin(current_url, href)
+                    return _resolve_portal_url(current_url, href)
 
         # 2. Explicit title attribute (e.g. title="Link to next page")
         for a in scope.find_all("a", href=True):
@@ -251,7 +279,7 @@ def find_next_page_url(html: str, current_url: str) -> Optional[str]:
             if "next page" in title_attr or "หน้าถัดไป" in title_attr:
                 href = str(a["href"]).strip()
                 if href and href != "#":
-                    return urljoin(current_url, href)
+                    return _resolve_portal_url(current_url, href)
 
         # 3. Anchor text matching ">" / "หน้าถัดไป" / "Next" (excluding lastPage / ">>")
         for a in scope.find_all("a", href=True):
@@ -262,7 +290,7 @@ def find_next_page_url(html: str, current_url: str) -> Optional[str]:
             if text in NEXT_PAGE_TEXTS:
                 href = str(a["href"]).strip()
                 if href and href != "#":
-                    return urljoin(current_url, href)
+                    return _resolve_portal_url(current_url, href)
 
     return None
 
@@ -338,15 +366,22 @@ class GProcurementCrawler:
                     raise
         raise RuntimeError(f"Failed to fetch {url}: {last_exc}")
 
-    def crawl_category(self, category: str, start_url: str, max_pages: int = 200) -> CrawlResult:
+    def crawl_category(
+        self,
+        category: str,
+        start_url: str,
+        max_pages: int = 200,
+        min_year_ce: Optional[int] = None,
+    ) -> CrawlResult:
         """Crawl a category start URL and follow all pagination pages."""
         all_items: List[DocumentItem] = []
         seen_uuids: Set[str] = set()
         visited_urls: Set[str] = set()
         seen_page_signatures: Set[frozenset[str]] = set()
         non_pdf_total = 0
+        consecutive_older_pages = 0
 
-        current_url: Optional[str] = start_url
+        current_url: Optional[str] = urldefrag(start_url)[0]
         page_num = 0
 
         while current_url and page_num < max_pages:
@@ -358,7 +393,7 @@ class GProcurementCrawler:
             logger.info("[%s] Fetching page %d ...", category, page_num)
             resp = self._request_with_retry(current_url)
             resp.encoding = resp.apparent_encoding or "utf-8"
-            final_url = resp.url
+            final_url = urldefrag(resp.url)[0]
             visited_urls.add(current_url)
             visited_urls.add(final_url)
 
@@ -369,6 +404,7 @@ class GProcurementCrawler:
                 page_num=page_num,
                 exclude_routine_notices=self.exclude_routine_notices,
                 custom_exclude_keywords=self.custom_exclude_keywords,
+                min_year_ce=min_year_ce,
             )
             non_pdf_total += non_pdf
 
@@ -401,6 +437,24 @@ class GProcurementCrawler:
                 cancelled_on_page,
                 excluded_on_page,
             )
+
+            if min_year_ce is not None:
+                years_on_page = [
+                    y for y in (_extract_doc_year_ce(it.doc_date) for it in page_items) if y is not None
+                ]
+                if years_on_page and all(y < min_year_ce for y in years_on_page):
+                    consecutive_older_pages += 1
+                    if consecutive_older_pages >= 2:
+                        logger.info(
+                            "[%s] Stopping early at page %d: 2 consecutive pages strictly older than %d (%d).",
+                            category,
+                            page_num,
+                            min_year_ce + 543,
+                            min_year_ce,
+                        )
+                        break
+                else:
+                    consecutive_older_pages = 0
 
             next_url = find_next_page_url(resp.text, final_url)
             if not next_url or next_url in visited_urls:

@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import logging
 import os
 import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Sequence
 
 try:
     import fcntl
@@ -116,6 +117,27 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Maximum number of new active PDFs to process in this run (or preview in --dry-run).",
     )
     parser.add_argument(
+        "--min-year",
+        type=int,
+        default=None,
+        metavar="YEAR",
+        help="Optional minimum document year (accepts BE like 2567 or CE like 2024). Older docs are skipped pre-OCR.",
+    )
+    parser.add_argument(
+        "--triage-file",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="Optional consultation triage JSON (e.g. state/consult_triage.json) to filter and prioritize KEEP_CORE first.",
+    )
+    parser.add_argument(
+        "--triage-tiers",
+        type=str,
+        default=None,
+        metavar="TIERS",
+        help="Comma-separated allowed triage tiers when --triage-file is set (default: KEEP_CORE,KEEP_CHECK).",
+    )
+    parser.add_argument(
         "--urls",
         type=Path,
         default=None,
@@ -154,6 +176,54 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be a positive integer (>= 1)")
     return args
+
+
+def _load_triage_map(triage_file: Optional[Path]) -> Dict[str, Dict[str, Any]]:
+    if triage_file is None or not triage_file.exists():
+        return {}
+    try:
+        raw = json.loads(triage_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        logging.getLogger(__name__).warning("Failed reading triage file %s: %s", triage_file, exc)
+        return {}
+    items = raw.get("items", raw) if isinstance(raw, dict) else {}
+    if not isinstance(items, dict):
+        return {}
+    return {str(k).strip().lower(): v for k, v in items.items() if isinstance(v, dict)}
+
+
+def _apply_triage_filter(
+    items: List[DocumentItem],
+    triage_map: Dict[str, Dict[str, Any]],
+    allowed_tiers: Sequence[str],
+) -> List[DocumentItem]:
+    if not triage_map:
+        return items
+    allowed = {t.strip().upper() for t in allowed_tiers if t.strip()}
+    tier_rank = {"KEEP_CORE": 0, "KEEP_CHECK": 1}
+
+    for it in items:
+        if it.is_cancelled or it.is_excluded:
+            continue
+        rec = triage_map.get(it.uuid.lower())
+        if not rec:
+            continue
+        tier = str(rec.get("tier") or "").strip().upper()
+        if not tier:
+            continue
+        if tier not in allowed:
+            reason = str(rec.get("reason") or "filtered by consultation triage").strip()
+            it.excluded_reason = f"Triage {tier}: {reason}"
+
+    def _sort_key(it: DocumentItem) -> int:
+        rec = triage_map.get(it.uuid.lower())
+        if not rec:
+            return 2
+        tier = str(rec.get("tier") or "").strip().upper()
+        return tier_rank.get(tier, 3)
+
+    # Python's Timsort is stable: preserves portal order inside each priority tier
+    return sorted(items, key=_sort_key)
 
 
 def _print_dry_run_category(
@@ -394,15 +464,22 @@ def _process_single_document(
 
 def run(argv: Optional[List[str]] = None) -> int:
     args = parse_args(argv)
-    config = load_config(
-        project_root=PROJECT_ROOT,
-        env_file=args.env,
-        urls_file=args.urls,
-        dry_run=args.dry_run,
-        limit=args.limit,
-        disable_exclude=args.no_exclude,
-        disable_sync=args.no_sync,
-    )
+    try:
+        config = load_config(
+            project_root=PROJECT_ROOT,
+            env_file=args.env,
+            urls_file=args.urls,
+            dry_run=args.dry_run,
+            limit=args.limit,
+            disable_exclude=args.no_exclude,
+            disable_sync=args.no_sync,
+            min_year=args.min_year,
+            triage_file=args.triage_file,
+            triage_tiers=args.triage_tiers,
+        )
+    except ValueError as exc:
+        print(f"Configuration error: {exc}", file=sys.stderr)
+        return 2
     setup_logging(config.log_file, dry_run=config.dry_run, verbose=args.verbose)
     logger = logging.getLogger(__name__)
 
@@ -458,8 +535,14 @@ def _execute_run(
         enable_builtin=config.exclude_routine_notices,
         custom_keywords=config.exclude_keywords,
     )
+    triage_map = _load_triage_map(config.triage_file)
+    triage_desc = (
+        f"{len(triage_map)} cached ({','.join(config.triage_tiers)})"
+        if triage_map
+        else "off"
+    )
     logger.info(
-        "Starting gprocurement-ocr [%s] | categories=%d | delay=%.1f-%.1fs | chunk=%d (cooldown %.1fs) | filter=%s | rclone_sync=%s | limit=%s | keep_pdf=%s",
+        "Starting gprocurement-ocr [%s] | categories=%d | delay=%.1f-%.1fs | chunk=%d (cooldown %.1fs) | filter=%s | min_year=%s | triage=%s | rclone_sync=%s | limit=%s | keep_pdf=%s",
         mode_label,
         len(targets),
         config.request_delay_min,
@@ -467,6 +550,8 @@ def _execute_run(
         config.ocr_chunk_size,
         config.ocr_chunk_cooldown,
         filter_desc,
+        f"{config.min_year_ce + 543}/{config.min_year_ce}" if config.min_year_ce else "off",
+        triage_desc,
         "on" if (config.rclone_auto_sync and not config.dry_run) else "off",
         config.limit if config.limit is not None else "unlimited",
         config.keep_pdf,
@@ -503,11 +588,28 @@ def _execute_run(
 
     for target in targets:
         stats.categories += 1
+        effective_min_year = config.min_year_ce if config.min_year_ce is not None else target.min_year_ce
         try:
-            crawl_res = crawler.crawl_category(target.category, target.url)
+            crawl_res = crawler.crawl_category(
+                target.category,
+                target.url,
+                min_year_ce=effective_min_year,
+            )
         except Exception as exc:
             logger.exception("Failed crawling category '%s' (%s): %s", target.category, target.url, exc)
             continue
+
+        if triage_map:
+            ordered_items = _apply_triage_filter(
+                crawl_res.items, triage_map, config.triage_tiers
+            )
+            crawl_res = CrawlResult(
+                category=crawl_res.category,
+                start_url=crawl_res.start_url,
+                pages_crawled=crawl_res.pages_crawled,
+                items=ordered_items,
+                non_pdf_skipped=crawl_res.non_pdf_skipped,
+            )
 
         stats.pages_crawled += crawl_res.pages_crawled
         stats.total_found += len(crawl_res.items)
@@ -519,7 +621,7 @@ def _execute_run(
                 state,
                 stats,
                 config.limit,
-                exclude_active=exclude_active,
+                exclude_active=exclude_active or bool(effective_min_year) or bool(triage_map),
             )
         else:
             assert ocr is not None
