@@ -50,6 +50,7 @@ echo "[CHECK] Running py_compile smoke check ..."
   src/crawler.py \
   src/config.py \
   scripts/seedhost_consult_triage.py \
+  scripts/seedhost_typhoon_scout.py \
   src/brain/extractor.py \
   src/brain/graph.py \
   src/brain/vault_writer.py \
@@ -57,10 +58,10 @@ echo "[CHECK] Running py_compile smoke check ..."
 
 echo "[OK] Seedhost Python codebase updated successfully!"
 echo "Next steps:"
-echo "  1) Triage all ข้อหารือ กวจ. titles via Typhoon (no year cutoff):"
+echo "  1) Install/update automated Seedhost cron jobs (labor + Typhoon scout):"
+echo "     bash scripts/seedhost_install_cron.sh"
+echo "  2) Triage all ข้อหารือ กวจ. titles via Typhoon (no year cutoff):"
 echo "     .venv/bin/python scripts/seedhost_consult_triage.py"
-echo "  2) Preview prioritized KEEP_CORE queue:"
+echo "  3) Preview prioritized KEEP_CORE queue:"
 echo "     bash scripts/seedhost_consultations.sh --dry-run"
-echo "  3) Run OCR & upload to Google Drive:"
-echo "     bash scripts/seedhost_consultations.sh"
 echo "========================================================================"

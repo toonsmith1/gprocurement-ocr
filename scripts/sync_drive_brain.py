@@ -116,7 +116,8 @@ def pull_from_drive(source_folder_name: str, output_dir: Path) -> int:
             cat_skip = 0
             for f in sorted(children, key=lambda x: x.get("name", "")):
                 fname = f.get("name", "")
-                if f.get("mimeType") == FOLDER_MIME or not fname.endswith(".md"):
+                allowed_exts = (".md", ".json") if name == "_triage" else (".md",)
+                if f.get("mimeType") == FOLDER_MIME or not fname.endswith(allowed_exts):
                     continue
                 dest = cat_dir / fname
                 if _remote_file_unchanged(dest, f):
@@ -127,9 +128,9 @@ def pull_from_drive(source_folder_name: str, output_dir: Path) -> int:
                 downloaded += 1
                 cat_dl += 1
             print(f"  [pull] {name}/ : downloaded={cat_dl}, unchanged={cat_skip}")
-        elif name == "CANCELLED_INDEX.md":
-            dest = output_dir / "CANCELLED_INDEX.md"
-            # Always refresh CANCELLED_INDEX.md if size differs or doesn't exist
+        elif name in {"CANCELLED_INDEX.md", "CONSULT_TRIAGE_REPORT.md"}:
+            dest = output_dir / name
+            # Always refresh root index/report files if size/md5 differs or doesn't exist
             if not _remote_file_unchanged(dest, item):
                 _gdrive("readonly", "download", item["id"], "--out", str(dest))
                 downloaded += 1

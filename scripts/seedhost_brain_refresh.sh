@@ -51,6 +51,10 @@ RCLONE_DEST="${RCLONE_DEST:-$(read_env_var RCLONE_DEST)}"
 RCLONE_DEST="${RCLONE_DEST:-gdrive:gprocurement-ocr}"
 RCLONE_BRAIN_DEST="${RCLONE_BRAIN_DEST:-$(read_env_var RCLONE_BRAIN_DEST)}"
 RCLONE_BRAIN_DEST="${RCLONE_BRAIN_DEST:-gdrive:gprocurement-brain}"
+TYPHOON_SCOUT="${TYPHOON_SCOUT:-$(read_env_var TYPHOON_SCOUT)}"
+TYPHOON_SCOUT="${TYPHOON_SCOUT:-false}"
+TYPHOON_SCOUT_LIMIT="${TYPHOON_SCOUT_LIMIT:-$(read_env_var TYPHOON_SCOUT_LIMIT)}"
+TYPHOON_SCOUT_LIMIT="${TYPHOON_SCOUT_LIMIT:-10}"
 
 PYTHON_BIN="${PROJECT_DIR}/.venv/bin/python"
 if [[ ! -x "${PYTHON_BIN}" ]]; then
@@ -65,7 +69,7 @@ if [[ -z "${RCLONE_BIN}" ]]; then
 fi
 
 echo "========================================================================"
-echo "[$(timestamp)] START Seedhost deterministic brain refresh"
+echo "[$(timestamp)] START Seedhost deterministic brain refresh (typhoon_scout=${TYPHOON_SCOUT}, limit=${TYPHOON_SCOUT_LIMIT})"
 
 # Step 1: Safe ff-only git pull for latest guides & enrichment metadata
 if git diff --quiet && git diff --cached --quiet; then
@@ -88,6 +92,25 @@ echo "[$(timestamp)] [PULL] rclone copy ${RCLONE_DEST} -> drive_cache/"
 # Step 3: Build Brain deterministically ($0.00 / zero AI calls)
 echo "[$(timestamp)] [BUILD] build_brain.py --no-ai --output-dir drive_cache"
 "${PYTHON_BIN}" "${PROJECT_DIR}/build_brain.py" --no-ai --output-dir "${PROJECT_DIR}/drive_cache"
+
+# Step 3.5: Optional Seedhost + Typhoon preliminary scout -> output/_triage/ -> gprocurement-ocr/_triage/
+if [[ "${TYPHOON_SCOUT}" == "true" ]]; then
+  echo "[$(timestamp)] [SCOUT] Running seedhost_typhoon_scout.py (limit=${TYPHOON_SCOUT_LIMIT}) ..."
+  if "${PYTHON_BIN}" "${PROJECT_DIR}/scripts/seedhost_typhoon_scout.py" \
+    --output-dir "${PROJECT_DIR}/drive_cache" \
+    --out-dir "${PROJECT_DIR}/output/_triage" \
+    --limit "${TYPHOON_SCOUT_LIMIT}"; then
+    echo "[$(timestamp)] [PUSH] rclone copy output/_triage/ -> ${RCLONE_DEST}/_triage"
+    "${RCLONE_BIN}" copy "${PROJECT_DIR}/output/_triage/" "${RCLONE_DEST}/_triage" \
+      --exclude "*.tmp" \
+      --transfers 2 \
+      --retries 3 \
+      --stats-one-line \
+      --log-level INFO || echo "[$(timestamp)] [WARN] Failed uploading _triage/ to Drive."
+  else
+    echo "[$(timestamp)] [WARN] Typhoon pre-scout failed; continuing to upload built Brain vault."
+  fi
+fi
 
 # Step 4: Upload Obsidian Vault + 3D WebGL HTML to SEPARATE Drive folder gprocurement-brain/
 echo "[$(timestamp)] [PUSH] rclone copy vault/ -> ${RCLONE_BRAIN_DEST}"

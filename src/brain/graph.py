@@ -143,6 +143,10 @@ def load_neurons_from_project(config: BrainConfig) -> List[Neuron]:
             # Skip root index files like output/CANCELLED_INDEX.md
             if md_path.parent == config.output_dir:
                 continue
+            # Skip internal staging/triage directories (e.g. _triage/, .hidden/)
+            rel_parts = md_path.relative_to(config.output_dir).parts[:-1]
+            if any(part.startswith(("_", ".")) for part in rel_parts):
+                continue
             raw = md_path.read_text(encoding="utf-8")
             meta, body = parse_markdown_frontmatter(raw)
             if "part" in meta and "total_parts" in meta:

@@ -977,6 +977,79 @@ class TestConsultationLayerAndRadar(unittest.TestCase):
         self.assertIn("stateVal = 9.0", _SCANNER_HTML_TEMPLATE)
         self.assertIn("R_CON = 294", _SCANNER_HTML_TEMPLATE)
 
+    def test_load_neurons_skips_triage_and_hidden_subdirs(self) -> None:
+        from src.brain.graph import load_neurons_from_project
+        from src.brain.models import BrainConfig
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            out_dir = root / "output"
+            (out_dir / "เวียน_กวจ").mkdir(parents=True)
+            (out_dir / "_triage").mkdir(parents=True)
+            (out_dir / ".hidden").mkdir(parents=True)
+
+            (out_dir / "เวียน_กวจ" / "doc1.md").write_text(
+                "---\nuuid: 11111111-1111-1111-1111-111111111111\ntitle: กค 0405.2/ว 100 ทดสอบ\ncategory: เวียน_กวจ\ndoc_date: 2025-01-10\n---\nเนื้อหาทดสอบ\n",
+                encoding="utf-8",
+            )
+            (out_dir / "_triage" / "TYPHOON_PRESCOUT_REPORT.md").write_text(
+                "# Report\nควรข้ามไม่โหลดเป็นนิวรอน\n",
+                encoding="utf-8",
+            )
+            (out_dir / ".hidden" / "scratch.md").write_text(
+                "# Hidden\nควรข้าม\n",
+                encoding="utf-8",
+            )
+
+            cfg = BrainConfig(
+                project_root=root,
+                output_dir=out_dir,
+                state_file=root / "state" / "processed.json",
+                vault_dir=root / "vault",
+                enrichment_cache_file=root / "state" / "brain_enrichment.json",
+            )
+            loaded = load_neurons_from_project(cfg)
+            self.assertEqual(len(loaded), 1)
+            self.assertEqual(loaded[0].uuid, "11111111-1111-1111-1111-111111111111")
+
+    def test_seedhost_typhoon_scout_rules_only_writes_triage_without_mutating_cache(self) -> None:
+        import json
+        from scripts.seedhost_typhoon_scout import main as scout_main
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src_dir = root / "src_docs"
+            out_triage = root / "triage_out"
+            (src_dir / "เวียน_กวจ").mkdir(parents=True)
+            (src_dir / "เวียน_กวจ" / "doc1.md").write_text(
+                "---\nuuid: 22222222-2222-2222-2222-222222222222\ntitle: กค 0405.2/ว 200 แนวทางการบริหารสัญญา\ncategory: เวียน_กวจ\ndoc_date: 2025-05-01\n---\nเนื้อหาเรื่องค่าปรับและสัญญา มาตรา 97\n",
+                encoding="utf-8",
+            )
+
+            enrich_file = Path("state/brain_enrichment.json")
+            before_bytes = enrich_file.read_bytes() if enrich_file.exists() else None
+            rc = scout_main(
+                [
+                    "--rules-only",
+                    "--output-dir",
+                    str(src_dir),
+                    "--out-dir",
+                    str(out_triage),
+                    "--limit",
+                    "3",
+                ]
+            )
+            after_bytes = enrich_file.read_bytes() if enrich_file.exists() else None
+            self.assertEqual(rc, 0)
+            self.assertEqual(before_bytes, after_bytes)
+            json_file = out_triage / "typhoon_prescout.json"
+            md_file = out_triage / "TYPHOON_PRESCOUT_REPORT.md"
+            self.assertTrue(json_file.exists())
+            self.assertTrue(md_file.exists())
+            data = json.loads(json_file.read_text(encoding="utf-8"))
+            self.assertIn("22222222-2222-2222-2222-222222222222", data.get("entries", {}))
+            self.assertIn("TYPHOON_PRESCOUT_REPORT", md_file.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()
