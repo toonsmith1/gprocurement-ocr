@@ -1050,6 +1050,65 @@ class TestConsultationLayerAndRadar(unittest.TestCase):
             self.assertIn("22222222-2222-2222-2222-222222222222", data.get("entries", {}))
             self.assertIn("TYPHOON_PRESCOUT_REPORT", md_file.read_text(encoding="utf-8"))
 
+    def test_circular_year_be_prefers_doc_date_and_override_uuid_suffix_fallback(self) -> None:
+        from src.brain.graph import apply_legal_overrides, load_neurons_from_project
+        from src.brain.models import BrainConfig
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            circ_dir = root / "output" / "เวียน_กวจ"
+            reg_dir = root / "output" / "ระเบียบ"
+            circ_dir.mkdir(parents=True)
+            reg_dir.mkdir(parents=True)
+
+            (circ_dir / "v350.md").write_text(
+                "---\n"
+                "uuid: 081da21d-a206-4d06-a6de-f820abc1efda\n"
+                "title: ซ้อมความเข้าใจการปฏิบัติตามระเบียบกระทรวงการคลังว่าด้วยการจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ พ.ศ. 2560 ข้อ 56 วรรคหนึ่ง\n"
+                "category: เวียน_กวจ\n"
+                "doc_no: ด่วนที่สุด ที่ กค (กวจ) 0405.3/ว350\n"
+                "doc_date: '2019-07-23'\n"
+                "---\n# ว 350\n23 กรกฎาคม 2562\n",
+                encoding="utf-8",
+            )
+            (reg_dir / "reg2560.md").write_text(
+                "---\n"
+                "uuid: 04245445-1111-2222-3333-444444444444\n"
+                "title: ระเบียบกระทรวงการคลังว่าด้วยการจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ พ.ศ. 2560\n"
+                "category: ระเบียบ\n"
+                "doc_date: '2018-01-15'\n"
+                "---\n# ระเบียบ 2560\n",
+                encoding="utf-8",
+            )
+
+            cfg = BrainConfig(
+                project_root=root,
+                output_dir=root / "output",
+                vault_dir=root / "vault",
+                state_file=root / "state" / "processed.json",
+                enrichment_cache_file=root / "state" / "brain_enrichment.json",
+            )
+            neurons = load_neurons_from_project(cfg)
+            by_uuid = {n.uuid: n for n in neurons}
+
+            v350 = by_uuid["081da21d-a206-4d06-a6de-f820abc1efda"]
+            reg = by_uuid["04245445-1111-2222-3333-444444444444"]
+            self.assertEqual(v350.year_be, 2562)
+            self.assertEqual(v350.id, "CIR-2562-081da21d")
+            self.assertEqual(reg.year_be, 2560)
+
+            ov_file = root / "legal_overrides.yaml"
+            ov_file.write_text(
+                "overrides:\n"
+                "  CIR-2560-081da21d:\n"
+                "    status: active\n"
+                "    reason: 'UUID suffix fallback test'\n",
+                encoding="utf-8",
+            )
+            applied = apply_legal_overrides(neurons, ov_file)
+            self.assertEqual(applied, 1)
+            self.assertTrue(v350.override_applied)
+
 
 if __name__ == "__main__":
     unittest.main()

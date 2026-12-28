@@ -172,7 +172,9 @@ def load_neurons_from_project(config: BrainConfig) -> List[Neuron]:
                 title,
                 doc_date,
                 body,
-                prefer_doc_date=(doc_type in {"คำวินิจฉัยอุทธรณ์", "ข้อหารือ กวจ."}),
+                prefer_doc_date=(
+                    doc_type in {"หนังสือเวียน", "คำวินิจฉัยอุทธรณ์", "ข้อหารือ กวจ.", "บทวิเคราะห์และคู่มือ"}
+                ),
             )
             edition = extract_edition(title, body)
             neuron_id = make_neuron_id(doc_type, year_be, uuid)
@@ -272,7 +274,9 @@ def load_neurons_from_project(config: BrainConfig) -> List[Neuron]:
             title,
             doc_date,
             "",
-            prefer_doc_date=(doc_type in {"คำวินิจฉัยอุทธรณ์", "ข้อหารือ กวจ."}),
+            prefer_doc_date=(
+                doc_type in {"หนังสือเวียน", "คำวินิจฉัยอุทธรณ์", "ข้อหารือ กวจ.", "บทวิเคราะห์และคู่มือ"}
+            ),
         )
         edition = extract_edition(title, "")
         neuron_id = make_neuron_id(doc_type, year_be, uuid)
@@ -326,7 +330,11 @@ def load_neurons_from_project(config: BrainConfig) -> List[Neuron]:
             status = str(meta.get("status") or "active").strip()
             doc_no = str(meta.get("doc_no") or "").strip()
             doc_date = str(meta.get("doc_date") or meta.get("created_at") or "").strip()
-            year_be = int(meta["year_be"]) if meta.get("year_be") else extract_year_be(title, doc_date, body)
+            year_be = (
+                int(meta["year_be"])
+                if meta.get("year_be")
+                else extract_year_be(title, doc_date, body, prefer_doc_date=True)
+            )
             edition = int(meta["edition"]) if meta.get("edition") else None
             source_url = str(meta.get("source_url") or "").strip()
             source_filename = md_path.name
@@ -1334,10 +1342,18 @@ def apply_ignore_and_redirect_overrides(
 
     by_id: Dict[str, Neuron] = {n.id: n for n in neurons}
     by_uuid: Dict[str, Neuron] = {n.uuid.lower(): n for n in neurons}
+    by_short_uuid: Dict[str, Neuron] = {n.uuid.replace("-", "").lower()[:8]: n for n in neurons}
 
     def _resolve_ref(ref: str) -> Optional[Neuron]:
         key = str(ref).strip()
-        return by_id.get(key) or by_uuid.get(key.lower())
+        hit = by_id.get(key) or by_uuid.get(key.lower())
+        if hit is not None:
+            return hit
+        # Fallback: match 8-char hex UUID suffix (e.g. CIR-2560-8a1262b1 -> 8a1262b1)
+        m_suf = re.search(r"-([0-9a-f]{8})$", key.lower())
+        if m_suf:
+            return by_short_uuid.get(m_suf.group(1))
+        return None
 
     ignored_ids: Set[str] = set()
     redirect_map: Dict[str, str] = {}
@@ -1440,10 +1456,18 @@ def apply_legal_overrides(neurons: List[Neuron], overrides_file: Optional[Path])
 
     by_id: Dict[str, Neuron] = {n.id: n for n in neurons}
     by_uuid: Dict[str, Neuron] = {n.uuid.lower(): n for n in neurons}
+    by_short_uuid: Dict[str, Neuron] = {n.uuid.replace("-", "").lower()[:8]: n for n in neurons}
 
     def _resolve_ref(ref: str) -> Optional[Neuron]:
         key = str(ref).strip()
-        return by_id.get(key) or by_uuid.get(key.lower())
+        hit = by_id.get(key) or by_uuid.get(key.lower())
+        if hit is not None:
+            return hit
+        # Fallback: match 8-char hex UUID suffix (e.g. CIR-2569-163614f4 -> 163614f4)
+        m_suf = re.search(r"-([0-9a-f]{8})$", key.lower())
+        if m_suf:
+            return by_short_uuid.get(m_suf.group(1))
+        return None
 
     def _add_unique(lst: List[str], val: str) -> None:
         if val not in lst:
