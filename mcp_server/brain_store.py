@@ -2,11 +2,18 @@
 
 Reads `99_System/neuro_graph.json` and markdown notes from the `gprocurement-brain`
 vault (or local `vault/` directory) with automatic mtime-based hot reload.
+
+Retrieval is 100% deterministic over `.md` + `neuro_graph.json` (no Vector DB):
+- Atomic legal reference parsing (`มาตรา XX`, `ข้อ XX`, `ว XXX`) with digit boundaries
+- IDF-weighted concept matching with Thai procurement stopwords & synonym expansion
+- Clean `.md` body fulltext search (strips YAML frontmatter & AUTO_SYNAPSE blocks)
+- Legal Hierarchy tiering (พ.ร.บ. → กฎกระทรวง/ระเบียบ → คู่มือ/ประกาศ → หนังสือเวียน → ข้อหารือ/อุทธรณ์)
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -20,6 +27,87 @@ STATUS_LABELS = {
     "superseded": "🟠 ถูกยกเลิก/แทนที่โดยฉบับใหม่ (superseded)",
     "cancelled": "🔴 ยกเลิกแล้ว (cancelled)",
 }
+
+HIERARCHY_TIERS: dict[int, tuple[str, str]] = {
+    1: ("1_act", "ลำดับ 1: พระราชบัญญัติ"),
+    2: ("2_regulation", "ลำดับ 2: กฎกระทรวง/ระเบียบ"),
+    3: ("3_guide_standard", "ลำดับ 3: คู่มือวิเคราะห์หลัก/ประกาศ"),
+    4: ("4_circular", "ลำดับ 4: หนังสือเวียน กวจ./กรมบัญชีกลาง"),
+    5: ("5_ruling_related", "ลำดับ 5: ข้อหารือ/อุทธรณ์/กฎหมายที่เกี่ยวข้อง"),
+}
+
+# Generic Thai legal stopwords that should not match as standalone bare tokens
+THAI_STOPWORDS: set[str] = {
+    "กรณี",
+    "การ",
+    "ของ",
+    "ที่",
+    "ใน",
+    "ตาม",
+    "ว่าด้วย",
+    "เรื่อง",
+    "และ",
+    "หรือ",
+    "เป็น",
+    "ได้",
+    "มี",
+    "ไม่",
+    "พ.ศ.",
+    "ข้อ",
+    "มาตรา",
+    "ม.",
+    "แห่ง",
+    "กับ",
+    "เพื่อ",
+    "โดย",
+    "จาก",
+    "ทั้ง",
+    "นี้",
+    "นั้น",
+    "แนวทาง",
+    "ปฏิบัติ",
+    "แนวทางปฏิบัติ",
+    "การดำเนินการ",
+    "การจัดซื้อจัดจ้าง",
+    "จัดซื้อจัดจ้าง",
+    "พัสดุ",
+    "ภาครัฐ",
+}
+
+# Domain synonym/variant groups for Thai public procurement law
+SYNONYM_GROUPS: tuple[tuple[str, ...], ...] = (
+    (
+        "ผู้ยื่นข้อเสนอรายเดียว",
+        "ผู้ยื่นข้อเสนอเพียงรายเดียว",
+        "ผู้เสนอราคารายเดียว",
+        "ยื่นข้อเสนอเพียงรายเดียว",
+        "ยื่นข้อเสนอรายเดียว",
+    ),
+    ("e-bidding", "ประกวดราคาอิเล็กทรอนิกส์", "วิธีประกวดราคาอิเล็กทรอนิกส์"),
+    ("e-market", "ตลาดอิเล็กทรอนิกส์", "วิธีตลาดอิเล็กทรอนิกส์"),
+    ("วิธีเฉพาะเจาะจง", "เฉพาะเจาะจง"),
+    ("งดหรือลดค่าปรับ", "งดลดค่าปรับ", "ลดค่าปรับ", "งดค่าปรับ"),
+    ("ผู้ทิ้งงาน", "ทิ้งงาน"),
+    ("ขยายเวลา", "ขยายระยะเวลา"),
+    ("แก้ไขสัญญา", "แก้ไขเพิ่มเติมสัญญา"),
+    ("ตรวจรับพัสดุ", "ตรวจรับงานจ้าง", "คณะกรรมการตรวจรับ"),
+    ("ผู้มีผลประโยชน์ร่วมกัน", "ผลประโยชน์ร่วมกัน"),
+    ("ยกเลิกการประกวดราคา", "ยกเลิกการประมูล", "ยกเลิกจัดซื้อจัดจ้าง"),
+    ("ระยะเวลาอุทธรณ์", "อุทธรณ์"),
+    ("หลักประกันสัญญา", "หลักประกันการเสนอราคา"),
+    ("จ้างช่วง", "การจ้างช่วง"),
+    ("โอนสิทธิเรียกร้อง", "การโอนสิทธิเรียกร้อง"),
+)
+
+_AUTO_SYNAPSE_RE = re.compile(
+    r"<!--\s*AUTO_SYNAPSE_START\s*-->.*?<!--\s*AUTO_SYNAPSE_END\s*-->",
+    re.DOTALL,
+)
+_USER_NOTES_RE = re.compile(
+    r"##\s*บันทึกส่วนตัว.*?<!--\s*USER_NOTES_END\s*-->",
+    re.DOTALL,
+)
+_FRONTMATTER_RE = re.compile(r"\A---\s*\n.*?\n---\s*\n", re.DOTALL)
 
 
 def normalize_text(text: str) -> str:
@@ -45,6 +133,140 @@ def normalize_section_query(section: str) -> str:
         if "มาตรา" in s or "ม." in s or re.fullmatch(r"\d+(?:/\d+)?", s):
             return f"มาตรา {m.group(1)}"
     return s
+
+
+def normalize_clause_query(clause: str) -> str:
+    """Normalize regulation clause query like '56', 'ข้อ ๕๖', 'ข้อ56' -> 'ข้อ 56'."""
+    s = normalize_text(clause)
+    m = re.search(r"(\d+(?:/\d+)?)", s)
+    if m and ("ข้อ" in s or re.fullmatch(r"\d+(?:/\d+)?", s)):
+        return f"ข้อ {m.group(1)}"
+    return s
+
+
+def get_hierarchy_info(node: dict[str, Any]) -> tuple[int, str, str]:
+    """Return (tier_num, tier_key, tier_label) following Thai procurement legal hierarchy."""
+    doc_type = (node.get("doc_type") or "").strip()
+    category = (node.get("category") or "").strip()
+
+    if doc_type == "พ.ร.บ." or category == "พระราชบัญญัติ":
+        tier = 1
+    elif doc_type in ("กฎกระทรวง", "ระเบียบ") or category in ("ministerial_regulations", "ระเบียบ"):
+        tier = 2
+    elif doc_type in ("บทวิเคราะห์และคู่มือ", "คู่มือ") or category in (
+        "02_บทวิเคราะห์และคู่มือ",
+        "ประกาศ_ราคากลาง",
+    ):
+        tier = 3
+    elif doc_type == "หนังสือเวียน" or category in ("เวียน_กวจ", "เวียน_กรมบัญชีกลาง"):
+        tier = 4
+    else:
+        tier = 5
+
+    key, label = HIERARCHY_TIERS[tier]
+    return tier, key, label
+
+
+def _hierarchy_multiplier(node: dict[str, Any]) -> float:
+    """Gentle legal-hierarchy tie-breaker applied only after relevance scoring."""
+    tier, _, _ = get_hierarchy_info(node)
+    category = (node.get("category") or "").strip()
+    doc_type = (node.get("doc_type") or "").strip()
+
+    if tier == 1:
+        return 1.15
+    if tier == 2:
+        # Slightly prefer main procurement regulation & ministerial regulations
+        title = node.get("title") or ""
+        if "เงินเพิ่ม" in title:
+            return 0.95
+        return 1.12
+    if tier == 3:
+        return 1.12 if doc_type == "บทวิเคราะห์และคู่มือ" else 1.05
+    if tier == 4:
+        return 1.06 if category == "เวียน_กวจ" else 1.00
+    # Tier 5: ข้อหารือ กวจ. > คำวินิจฉัยอุทธรณ์ > กฎหมายที่เกี่ยวข้อง
+    if doc_type == "ข้อหารือ กวจ." or category == "ข้อหารือ_กวจ":
+        return 1.02
+    if doc_type == "คำวินิจฉัยอุทธรณ์" or category == "การอุทธรณ์_จัดซื้อ":
+        return 0.94
+    return 0.85
+
+
+def _strip_vault_boilerplate(raw_markdown: str) -> str:
+    """Strip YAML frontmatter, AUTO_SYNAPSE wikilink block, and user-notes placeholder."""
+    text = _FRONTMATTER_RE.sub("", raw_markdown)
+    text = _AUTO_SYNAPSE_RE.sub("", text)
+    text = _USER_NOTES_RE.sub("", text)
+    return text
+
+
+def _parse_query(query: str) -> dict[str, Any]:
+    """Parse query into atomic legal references and synonym-expanded concept groups."""
+    norm_query = normalize_text(query)
+    compact_query = normalize_compact(query)
+    residual = norm_query
+
+    # 1. Extract atomic circular references: "ว 271", "ว350"
+    circulars: list[str] = []
+    for m in re.finditer(r"ว\s*(\d+)", residual):
+        tok = f"ว{m.group(1)}"
+        if tok not in circulars:
+            circulars.append(tok)
+    residual = re.sub(r"ว\s*\d+", " ", residual)
+
+    # 2. Extract atomic section references: "มาตรา 56", "ม.56", "ม. 56/1"
+    sections: list[str] = []
+    for m in re.finditer(r"(?:มาตรา|ม\.)\s*(\d+(?:/\d+)?)", residual):
+        tok = f"มาตรา {m.group(1)}"
+        if tok not in sections:
+            sections.append(tok)
+    residual = re.sub(r"(?:มาตรา|ม\.)\s*\d+(?:/\d+)?", " ", residual)
+
+    # 3. Extract atomic clause references: "ข้อ 56", "ข้อ56"
+    clauses: list[str] = []
+    for m in re.finditer(r"ข้อ\s*(\d+(?:/\d+)?)", residual):
+        tok = f"ข้อ {m.group(1)}"
+        if tok not in clauses:
+            clauses.append(tok)
+    residual = re.sub(r"ข้อ\s*\d+(?:/\d+)?", " ", residual)
+
+    # 4. Split remaining text into tokens and drop generic Thai legal stopwords
+    raw_tokens = [t for t in re.split(r"[\s,;/()]+", residual) if len(t) >= 2]
+    filtered_tokens = [t for t in raw_tokens if t not in THAI_STOPWORDS]
+    if not filtered_tokens and raw_tokens and not (circulars or sections or clauses):
+        filtered_tokens = raw_tokens
+
+    # 5. Expand each token into a concept group (original + known Thai procurement synonyms)
+    concepts: list[tuple[str, ...]] = []
+    seen_concepts: set[tuple[str, ...]] = set()
+    for tok in filtered_tokens:
+        variants: list[str] = [tok]
+        for group in SYNONYM_GROUPS:
+            if tok in group or any(g in tok or tok in g for g in group if len(g) >= 5 and len(tok) >= 5):
+                for g in group:
+                    if g not in variants:
+                        variants.append(g)
+        key = tuple(variants)
+        if key not in seen_concepts:
+            seen_concepts.add(key)
+            concepts.append(key)
+
+    return {
+        "norm_query": norm_query,
+        "compact_query": compact_query,
+        "circulars": circulars,
+        "sections": sections,
+        "clauses": clauses,
+        "concepts": concepts,
+    }
+
+
+def _match_boundary_ref(text: str, prefix: str, number: str) -> int:
+    """Find legal reference like 'ข้อ 56' or 'มาตรา 56' with strict digit boundary."""
+    pattern = re.compile(rf"{re.escape(prefix)}\s*{re.escape(number)}(?!\d)")
+    m = pattern.search(text)
+    return m.start() if m else -1
 
 
 def resolve_brain_dir(explicit_dir: str | Path | None = None) -> Path:
@@ -90,7 +312,9 @@ class BrainStore:
         self._doc_no_index: dict[str, list[str]] = {}
         self._note_name_index: dict[str, str] = {}
         self._uuid_index: dict[str, str] = {}
-        self._search_blobs: dict[str, tuple[str, str]] = {}
+        self._clause_index: dict[str, list[str]] = {}
+        self._search_fields: dict[str, dict[str, Any]] = {}
+        self._clean_body_cache: dict[str, str] = {}
         self._reload_if_needed(force=True)
 
     def _reload_if_needed(self, force: bool = False) -> None:
@@ -112,7 +336,9 @@ class BrainStore:
         self._doc_no_index = {}
         self._note_name_index = {}
         self._uuid_index = {}
-        self._search_blobs = {}
+        self._clause_index = {}
+        self._search_fields = {}
+        self._clean_body_cache = {}
 
         for nid, node in self._nodes.items():
             uuid_val = (node.get("uuid") or "").lower()
@@ -129,28 +355,71 @@ class BrainStore:
             if doc_no:
                 compact = normalize_compact(doc_no)
                 self._doc_no_index.setdefault(compact, []).append(nid)
-                # Also index short circular numbers like "ว271", "ว719"
                 for m in re.finditer(r"ว\s*([0-9๐-๙]+)", doc_no):
                     short_key = f"ว{m.group(1).translate(THAI_DIGITS)}"
                     self._doc_no_index.setdefault(short_key, []).append(nid)
 
-            meta_parts = [
-                nid,
-                doc_no,
-                node.get("title") or "",
-                node.get("summary_1line") or "",
-                " ".join(node.get("key_points") or []),
-                " ".join(node.get("practical_notes") or []),
-                " ".join(node.get("topics") or []),
-                " ".join(node.get("cites_sections") or []),
-                " ".join(node.get("cites_clauses") or []),
-                " ".join(node.get("cites_circulars") or []),
-            ]
-            norm_blob = normalize_text(" ".join(meta_parts))
+            norm_sections = {
+                normalize_section_query(s) for s in (node.get("cites_sections") or []) if s
+            }
+            norm_clauses = {
+                normalize_clause_query(c) for c in (node.get("cites_clauses") or []) if c
+            }
+            for cl in norm_clauses:
+                self._clause_index.setdefault(cl, []).append(nid)
+
+            title_norm = normalize_text(node.get("title") or "")
+            summary_norm = normalize_text(node.get("summary_1line") or "")
+            extra_norm = normalize_text(
+                " ".join(
+                    [
+                        " ".join(node.get("key_points") or []),
+                        " ".join(node.get("practical_notes") or []),
+                        " ".join(node.get("topics") or []),
+                        " ".join(node.get("cites_circulars") or []),
+                    ]
+                )
+            )
+            full_meta_norm = f"{title_norm} {summary_norm} {extra_norm}".strip()
             compact_blob = normalize_compact(f"{nid} {doc_no} {node.get('title') or ''}")
-            self._search_blobs[nid] = (norm_blob, compact_blob)
+
+            self._search_fields[nid] = {
+                "title": title_norm,
+                "summary": summary_norm,
+                "extra": extra_norm,
+                "meta": full_meta_norm,
+                "compact": compact_blob,
+                "doc_no_compact": normalize_compact(doc_no),
+                "sections": norm_sections,
+                "clauses": norm_clauses,
+            }
 
         self._mtime = current_mtime
+
+    def _get_clean_body(self, nid: str) -> str:
+        """Lazily load and cache normalized `.md` body with frontmatter & AUTO_SYNAPSE stripped."""
+        if nid in self._clean_body_cache:
+            return self._clean_body_cache[nid]
+
+        node = self._nodes.get(nid)
+        if not node:
+            self._clean_body_cache[nid] = ""
+            return ""
+
+        fpath = self._safe_vault_file(node.get("vault_path") or "")
+        if not fpath:
+            self._clean_body_cache[nid] = ""
+            return ""
+
+        try:
+            raw_text = fpath.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            self._clean_body_cache[nid] = ""
+            return ""
+
+        cleaned = normalize_text(_strip_vault_boilerplate(raw_text))
+        self._clean_body_cache[nid] = cleaned
+        return cleaned
 
     @property
     def graph(self) -> dict[str, Any]:
@@ -175,12 +444,16 @@ class BrainStore:
 
     def _format_node_brief(self, node: dict[str, Any], score: float | None = None) -> dict[str, Any]:
         status = node.get("status") or "active"
+        tier, tier_key, tier_label = get_hierarchy_info(node)
         item: dict[str, Any] = {
             "id": node.get("id"),
             "title": node.get("title"),
             "doc_no": node.get("doc_no") or "",
             "doc_type": node.get("doc_type") or "",
             "category": node.get("category") or "",
+            "hierarchy_tier": tier,
+            "hierarchy_key": tier_key,
+            "hierarchy_label": tier_label,
             "year_be": node.get("year_be"),
             "doc_date": node.get("doc_date") or "",
             "effective_date": node.get("effective_date") or "",
@@ -243,7 +516,6 @@ class BrainStore:
         compact = normalize_compact(raw)
         if compact in self._doc_no_index:
             matches = self._doc_no_index[compact]
-            # Prefer active/amended over cancelled/superseded, and newest year_be
             matches_sorted = sorted(
                 matches,
                 key=lambda x: (
@@ -274,6 +546,230 @@ class BrainStore:
 
         return None
 
+    def _compute_concept_idfs(
+        self, candidate_ids: list[str], concepts: list[tuple[str, ...]]
+    ) -> list[float]:
+        """Compute smooth IDF weights for each concept across candidate nodes' metadata."""
+        n_docs = max(1, len(candidate_ids))
+        idfs: list[float] = []
+        for variants in concepts:
+            df = 0
+            for nid in candidate_ids:
+                meta = self._search_fields[nid]["meta"]
+                if any(v in meta for v in variants):
+                    df += 1
+            idf = math.log((n_docs + 1.0) / (df + 1.0)) + 1.0
+            idfs.append(idf)
+        return idfs
+
+    def _score_node(
+        self,
+        nid: str,
+        parsed: dict[str, Any],
+        concept_idfs: list[float],
+        *,
+        use_body: bool,
+    ) -> tuple[float, float, str | None]:
+        """Score a single node. Returns (final_score, coverage_ratio, snippet)."""
+        node = self._nodes[nid]
+        fields = self._search_fields[nid]
+        title_norm: str = fields["title"]
+        summary_norm: str = fields["summary"]
+        extra_norm: str = fields["extra"]
+        compact_blob: str = fields["compact"]
+        doc_no_compact: str = fields["doc_no_compact"]
+        node_sections: set[str] = fields["sections"]
+        node_clauses: set[str] = fields["clauses"]
+
+        norm_query: str = parsed["norm_query"]
+        compact_query: str = parsed["compact_query"]
+        circulars: list[str] = parsed["circulars"]
+        sections: list[str] = parsed["sections"]
+        clauses: list[str] = parsed["clauses"]
+        concepts: list[tuple[str, ...]] = parsed["concepts"]
+
+        body_norm = self._get_clean_body(nid) if use_body else ""
+        score = 0.0
+        snippet: str | None = None
+        first_body_hit = -1
+        exact_id_or_doc_hit = False
+
+        # 1. Exact ID or doc_no match
+        if compact_query:
+            if compact_query == normalize_compact(nid):
+                score += 140.0
+                exact_id_or_doc_hit = True
+            elif doc_no_compact and compact_query == doc_no_compact:
+                score += 130.0
+                exact_id_or_doc_hit = True
+            elif len(compact_query) >= 4 and compact_query in doc_no_compact:
+                score += 80.0
+                exact_id_or_doc_hit = True
+
+        # 2. Atomic circular numbers (e.g. "ว271", "ว453")
+        total_weight = 0.0
+        matched_weight = 0.0
+
+        for ctok in circulars:
+            w = 4.5
+            total_weight += w
+            # Strict digit boundary for circular number
+            cnum = ctok[1:]
+            pat = re.compile(rf"ว{re.escape(cnum)}(?!\d)")
+            if doc_no_compact and pat.search(doc_no_compact):
+                score += 95.0
+                matched_weight += w
+                exact_id_or_doc_hit = True
+            elif pat.search(compact_blob):
+                score += 55.0
+                matched_weight += w
+            elif body_norm:
+                pos = _match_boundary_ref(body_norm, "ว", cnum)
+                if pos != -1:
+                    score += 18.0
+                    matched_weight += w
+                    if first_body_hit == -1:
+                        first_body_hit = pos
+
+        # 3. Atomic section references ("มาตรา 56")
+        for sec in sections:
+            w = 3.5
+            total_weight += w
+            sec_num = sec.split(" ", 1)[1]
+            in_title = _match_boundary_ref(title_norm, "มาตรา", sec_num) != -1
+            in_meta = sec in node_sections
+            if in_title:
+                score += 42.0
+                matched_weight += w
+            elif in_meta:
+                score += 22.0
+                matched_weight += w
+            elif body_norm:
+                pos = _match_boundary_ref(body_norm, "มาตรา", sec_num)
+                if pos != -1:
+                    score += 14.0
+                    matched_weight += w
+                    if first_body_hit == -1:
+                        first_body_hit = pos
+
+        # 4. Atomic clause references ("ข้อ 56")
+        for cl in clauses:
+            w = 3.5
+            total_weight += w
+            cl_num = cl.split(" ", 1)[1]
+            in_title = _match_boundary_ref(title_norm, "ข้อ", cl_num) != -1
+            in_summary = _match_boundary_ref(summary_norm, "ข้อ", cl_num) != -1
+            in_meta = cl in node_clauses
+            if in_title:
+                score += 48.0
+                matched_weight += w
+            elif in_summary:
+                score += 34.0
+                matched_weight += w
+            elif in_meta:
+                score += 20.0
+                matched_weight += w
+            elif body_norm:
+                pos = _match_boundary_ref(body_norm, "ข้อ", cl_num)
+                if pos != -1:
+                    score += 15.0
+                    matched_weight += w
+                    if first_body_hit == -1:
+                        first_body_hit = pos
+
+        # 5. IDF-weighted concept matching (no title+summary double-dipping)
+        for variants, idf in zip(concepts, concept_idfs):
+            total_weight += idf
+            in_title = any(v in title_norm for v in variants)
+            in_summary = any(v in summary_norm for v in variants)
+            in_extra = any(v in extra_norm for v in variants)
+
+            field_scores: list[float] = []
+            if in_title:
+                # Primary subject in title gets extra weight when the concept is rare (high IDF)
+                title_mult = 22.0 if idf >= 3.0 else 15.0
+                field_scores.append(title_mult * idf)
+            if in_summary:
+                field_scores.append(12.0 * idf)
+            if in_extra:
+                field_scores.append(6.5 * idf)
+
+            if field_scores:
+                best = max(field_scores)
+                corroboration = 0.20 * (sum(field_scores) - best)
+                score += best + corroboration
+                matched_weight += idf
+            elif body_norm:
+                hit_pos = -1
+                hit_count = 0
+                for v in variants:
+                    pos = body_norm.find(v)
+                    if pos != -1:
+                        if hit_pos == -1 or pos < hit_pos:
+                            hit_pos = pos
+                        hit_count += body_norm.count(v)
+                if hit_pos != -1:
+                    # Logarithmic TF boost rewards documents where the concept is central, not incidental
+                    tf_boost = 1.0 + 0.40 * math.log1p(min(hit_count, 12))
+                    score += 8.0 * idf * tf_boost
+                    matched_weight += idf
+                    if first_body_hit == -1:
+                        first_body_hit = hit_pos
+
+        # 6. Full exact phrase bonus (only when query has no stripped refs or phrase actually matches)
+        if norm_query and len(norm_query) >= 4:
+            if norm_query in title_norm:
+                score += 45.0
+            elif norm_query in summary_norm:
+                score += 30.0
+            elif body_norm and norm_query in body_norm:
+                pos = body_norm.find(norm_query)
+                score += 20.0
+                if first_body_hit == -1:
+                    first_body_hit = pos
+
+        if score <= 0.0:
+            return 0.0, 0.0, None
+
+        # 7. Coverage ratio: reward documents matching ALL / high-IDF concepts, penalize partial noise
+        if exact_id_or_doc_hit:
+            coverage = 1.0
+        elif total_weight > 0:
+            coverage = min(1.0, matched_weight / total_weight)
+        else:
+            coverage = 1.0
+
+        num_units = len(circulars) + len(sections) + len(clauses) + len(concepts)
+        if num_units >= 2:
+            if coverage >= 0.99:
+                score *= 1.35
+            else:
+                # Smooth penalty so a single generic token like "e-bidding" cannot outrank the rare legal concept
+                score *= 0.25 + 0.75 * (coverage ** 1.6)
+
+        # 8. Status & Legal Hierarchy adjustments (applied only after relevance)
+        node_status = node.get("status") or "active"
+        if node_status == "active":
+            score *= 1.15
+        elif node_status == "amended":
+            score *= 1.08
+        elif node_status in ("cancelled", "superseded"):
+            score *= 0.65
+
+        score *= _hierarchy_multiplier(node)
+
+        # 9. Extract clean body snippet if body matched
+        if first_body_hit != -1 and body_norm:
+            start = max(0, first_body_hit - 120)
+            end = min(len(body_norm), first_body_hit + 240)
+            snippet = body_norm[start:end].strip()
+            if start > 0:
+                snippet = "..." + snippet
+            if end < len(body_norm):
+                snippet = snippet + "..."
+
+        return score, coverage, snippet
+
     def search_docs(
         self,
         query: str,
@@ -283,24 +779,16 @@ class BrainStore:
         doc_type: str | None = None,
         year_be: int | None = None,
         include_fulltext: bool = False,
+        group_by_hierarchy: bool = False,
         limit: int = 10,
     ) -> dict[str, Any]:
-        """Search legal documents across metadata (and optionally full markdown text)."""
+        """Search legal documents with IDF weighting, atomic legal refs, clean `.md` fulltext, and legal hierarchy."""
         self._reload_if_needed()
         limit = max(1, min(limit, 30))
-        norm_query = normalize_text(query)
-        compact_query = normalize_compact(query)
-        tokens = [t for t in re.split(r"[\s,;/]+", norm_query) if len(t) >= 2]
-        if not tokens and norm_query:
-            tokens = [norm_query]
+        parsed = _parse_query(query)
 
-        # Extract circular pattern if present (e.g. "ว 271" -> "ว271")
-        circular_tokens = [
-            f"ว{m.group(1)}" for m in re.finditer(r"ว\s*(\d+)", norm_query)
-        ]
-
-        scored: list[tuple[float, str, str | None]] = []
-
+        # Filter candidate nodes first
+        candidate_ids: list[str] = []
         for nid, node in self._nodes.items():
             if status and (node.get("status") or "").lower() != status.lower():
                 continue
@@ -310,147 +798,94 @@ class BrainStore:
                 continue
             if year_be is not None and node.get("year_be") != year_be:
                 continue
+            candidate_ids.append(nid)
 
-            score = 0.0
-            snippet: str | None = None
-            norm_blob, compact_blob = self._search_blobs[nid]
+        concept_idfs = self._compute_concept_idfs(candidate_ids, parsed["concepts"])
 
-            # Exact ID or doc_no match
-            if compact_query:
-                doc_no_compact = normalize_compact(node.get("doc_no") or "")
-                if compact_query == normalize_compact(nid):
-                    score += 120.0
-                elif doc_no_compact and compact_query == doc_no_compact:
-                    score += 110.0
-                elif compact_query in compact_blob:
-                    score += 45.0
+        # Pass 1: Metadata (or direct clean fulltext if requested)
+        scored: list[tuple[float, float, str, str | None]] = []
+        for nid in candidate_ids:
+            sc, cov, snip = self._score_node(nid, parsed, concept_idfs, use_body=include_fulltext)
+            if sc > 0:
+                scored.append((sc, cov, nid, snip))
 
-            # Circular number match (e.g. "ว271")
-            for ctok in circular_tokens:
-                if ctok in compact_blob:
-                    score += 60.0
+        # Auto-fallback to clean `.md` body search when metadata yields < 3 high-coverage hits
+        # (e.g. "e-bidding ผู้ยื่นข้อเสนอรายเดียว" where ระเบียบฯ ข้อ 56 and ว 350 carry the phrase in body text)
+        auto_fulltext_used = False
+        high_cov_count = sum(1 for _, cov, _, _ in scored if cov >= 0.75)
+        if not include_fulltext and high_cov_count < 3 and (
+            parsed["concepts"] or parsed["clauses"] or parsed["sections"]
+        ):
+            auto_fulltext_used = True
+            scored = []
+            for nid in candidate_ids:
+                sc, cov, snip = self._score_node(nid, parsed, concept_idfs, use_body=True)
+                if sc > 0:
+                    scored.append((sc, cov, nid, snip))
 
-            # Full phrase match
-            title_norm = normalize_text(node.get("title") or "")
-            summary_norm = normalize_text(node.get("summary_1line") or "")
-            if norm_query:
-                if norm_query in title_norm:
-                    score += 50.0
-                if norm_query in summary_norm:
-                    score += 35.0
-                elif norm_query in norm_blob:
-                    score += 20.0
-
-            # Token matching
-            if tokens:
-                matched_tokens = 0
-                for tok in tokens:
-                    tok_hit = False
-                    if tok in title_norm:
-                        score += 14.0
-                        tok_hit = True
-                    if tok in summary_norm:
-                        score += 10.0
-                        tok_hit = True
-                    if not tok_hit and tok in norm_blob:
-                        score += 5.0
-                        tok_hit = True
-                    if tok_hit:
-                        matched_tokens += 1
-                if matched_tokens == len(tokens) and len(tokens) > 1:
-                    score += 15.0
-
-            # Optional full-text search
-            if include_fulltext and (score == 0.0 or len(scored) < limit * 2):
-                ft_score, ft_snippet = self._search_fulltext(node, norm_query, tokens)
-                if ft_score > 0:
-                    score += ft_score
-                    snippet = ft_snippet
-
-            if score <= 0:
-                continue
-
-            # Ranking adjustments: prefer active/amended & curated guides
-            node_status = node.get("status") or "active"
-            if node_status == "active":
-                score *= 1.15
-            elif node_status == "amended":
-                score *= 1.05
-            elif node_status in ("cancelled", "superseded"):
-                score *= 0.70
-
-            if node.get("doc_type") == "บทวิเคราะห์และคู่มือ":
-                score *= 1.12
-
-            scored.append((score, nid, snippet))
+        # Relevance Gate: when strong multi-concept matches exist, prune low-coverage generic noise
+        num_units = (
+            len(parsed["circulars"])
+            + len(parsed["sections"])
+            + len(parsed["clauses"])
+            + len(parsed["concepts"])
+        )
+        if num_units >= 2 and scored:
+            max_cov = max(cov for _, cov, _, _ in scored)
+            if max_cov >= 0.80:
+                pruned = [item for item in scored if item[1] >= 0.45]
+                if pruned:
+                    scored = pruned
 
         scored.sort(
-            key=lambda x: (-x[0], -(self._nodes[x[1]].get("year_be") or 0), x[1])
+            key=lambda x: (
+                -x[0],
+                get_hierarchy_info(self._nodes[x[2]])[0],
+                -(self._nodes[x[2]].get("year_be") or 0),
+                x[2],
+            )
         )
 
         results = []
-        for sc, nid, snippet in scored[:limit]:
+        for sc, cov, nid, snippet in scored[:limit]:
             entry = self._format_node_brief(self._nodes[nid], score=sc)
+            entry["match_coverage"] = round(cov, 2)
             if snippet:
                 entry["fulltext_snippet"] = snippet
             results.append(entry)
 
-        return {
+        payload: dict[str, Any] = {
             "query": query,
+            "parsed_refs": {
+                "circulars": parsed["circulars"],
+                "sections": parsed["sections"],
+                "clauses": parsed["clauses"],
+                "concepts": [c[0] for c in parsed["concepts"]],
+            },
             "total_matches": len(scored),
             "returned": len(results),
+            "auto_fulltext_fallback": auto_fulltext_used,
             "filters": {
                 "status": status,
                 "category": category,
                 "doc_type": doc_type,
                 "year_be": year_be,
                 "include_fulltext": include_fulltext,
+                "group_by_hierarchy": group_by_hierarchy,
             },
             "results": results,
         }
 
-    def _search_fulltext(
-        self, node: dict[str, Any], norm_query: str, tokens: list[str]
-    ) -> tuple[float, str | None]:
-        fpath = self._safe_vault_file(node.get("vault_path") or "")
-        if not fpath:
-            return 0.0, None
-        try:
-            raw_text = fpath.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            return 0.0, None
+        if group_by_hierarchy:
+            grouped: dict[str, list[dict[str, Any]]] = {}
+            for tier_num in sorted(HIERARCHY_TIERS):
+                tkey, _ = HIERARCHY_TIERS[tier_num]
+                tier_items = [r for r in results if r["hierarchy_tier"] == tier_num]
+                if tier_items:
+                    grouped[tkey] = tier_items
+            payload["by_hierarchy"] = grouped
 
-        norm_body = normalize_text(raw_text)
-        score = 0.0
-        hit_pos = -1
-
-        if norm_query and norm_query in norm_body:
-            score += 18.0
-            hit_pos = norm_body.find(norm_query)
-        else:
-            hits = 0
-            for tok in tokens:
-                pos = norm_body.find(tok)
-                if pos != -1:
-                    hits += 1
-                    if hit_pos == -1:
-                        hit_pos = pos
-            if tokens and hits == len(tokens):
-                score += 10.0 + hits * 2.0
-            elif hits >= max(1, (len(tokens) + 1) // 2):
-                score += hits * 2.5
-
-        if score <= 0 or hit_pos == -1:
-            return 0.0, None
-
-        start = max(0, hit_pos - 120)
-        end = min(len(norm_body), hit_pos + 240)
-        snippet = norm_body[start:end].strip()
-        if start > 0:
-            snippet = "..." + snippet
-        if end < len(norm_body):
-            snippet = snippet + "..."
-        return score, snippet
+        return payload
 
     def get_document(
         self,
@@ -590,7 +1025,7 @@ class BrainStore:
     def search_by_section(
         self, section: str, *, include_inactive: bool = False, limit: int = 25
     ) -> dict[str, Any]:
-        """Find all documents citing a specific section of the Procurement Act."""
+        """Find all documents citing a specific section of the Procurement Act, sorted by legal hierarchy."""
         self._reload_if_needed()
         limit = max(1, min(limit, 50))
         norm_sec = normalize_section_query(section)
@@ -598,7 +1033,6 @@ class BrainStore:
             "sections", {}
         )
 
-        # Match exact or normalized key
         matched_key: str | None = None
         for k in sections_hub:
             if normalize_text(k) == norm_sec or normalize_compact(k) == normalize_compact(norm_sec):
@@ -606,10 +1040,7 @@ class BrainStore:
                 break
 
         if not matched_key:
-            # Suggest close matches
-            suggestions = [
-                k for k in sections_hub if norm_sec in normalize_text(k)
-            ][:10]
+            suggestions = [k for k in sections_hub if norm_sec in normalize_text(k)][:10]
             return {
                 "found": False,
                 "section_query": section,
@@ -618,31 +1049,76 @@ class BrainStore:
             }
 
         bucket = sections_hub[matched_key]
-        active_ids = bucket.get("active", [])
-        inactive_ids = bucket.get("inactive", [])
+        active_ids = [nid for nid in bucket.get("active", []) if nid in self._nodes]
+        inactive_ids = [nid for nid in bucket.get("inactive", []) if nid in self._nodes]
 
-        active_docs = [
-            self._format_node_brief(self._nodes[nid])
-            for nid in active_ids[:limit]
-            if nid in self._nodes
-        ]
-        inactive_docs = (
-            [
-                self._format_node_brief(self._nodes[nid])
-                for nid in inactive_ids[:limit]
-                if nid in self._nodes
-            ]
-            if include_inactive
-            else []
-        )
+        def _hier_sort(nid: str) -> tuple[int, int, str]:
+            n = self._nodes[nid]
+            return (get_hierarchy_info(n)[0], -(n.get("year_be") or 0), nid)
+
+        active_ids.sort(key=_hier_sort)
+        inactive_ids.sort(key=_hier_sort)
 
         return {
             "found": True,
             "section": matched_key,
             "active_count": len(active_ids),
             "inactive_count": len(inactive_ids),
-            "active_docs": active_docs,
-            "inactive_docs": inactive_docs,
+            "active_docs": [self._format_node_brief(self._nodes[nid]) for nid in active_ids[:limit]],
+            "inactive_docs": (
+                [self._format_node_brief(self._nodes[nid]) for nid in inactive_ids[:limit]]
+                if include_inactive
+                else []
+            ),
+        }
+
+    def search_by_clause(
+        self, clause: str, *, include_inactive: bool = False, limit: int = 25
+    ) -> dict[str, Any]:
+        """Find all documents citing a specific clause of the 2560 Procurement Regulation (e.g. ข้อ 56)."""
+        self._reload_if_needed()
+        limit = max(1, min(limit, 50))
+        norm_cl = normalize_clause_query(clause)
+        matched_ids = self._clause_index.get(norm_cl, [])
+
+        if not matched_ids:
+            suggestions = sorted(
+                k for k in self._clause_index if norm_cl in k or normalize_text(clause) in k
+            )[:10]
+            return {
+                "found": False,
+                "clause_query": clause,
+                "normalized": norm_cl,
+                "suggestions": suggestions,
+            }
+
+        active_ids: list[str] = []
+        inactive_ids: list[str] = []
+        for nid in matched_ids:
+            node = self._nodes[nid]
+            if (node.get("status") or "active") in ("active", "amended"):
+                active_ids.append(nid)
+            else:
+                inactive_ids.append(nid)
+
+        def _hier_sort(nid: str) -> tuple[int, int, str]:
+            n = self._nodes[nid]
+            return (get_hierarchy_info(n)[0], -(n.get("year_be") or 0), nid)
+
+        active_ids.sort(key=_hier_sort)
+        inactive_ids.sort(key=_hier_sort)
+
+        return {
+            "found": True,
+            "clause": norm_cl,
+            "active_count": len(active_ids),
+            "inactive_count": len(inactive_ids),
+            "active_docs": [self._format_node_brief(self._nodes[nid]) for nid in active_ids[:limit]],
+            "inactive_docs": (
+                [self._format_node_brief(self._nodes[nid]) for nid in inactive_ids[:limit]]
+                if include_inactive
+                else []
+            ),
         }
 
     def search_by_topic(
@@ -682,9 +1158,16 @@ class BrainStore:
 
         key = matched_keys[0]
         bucket = topics_hub[key]
-        active_ids = bucket.get("active", [])
-        inactive_ids = bucket.get("inactive", [])
+        active_ids = [nid for nid in bucket.get("active", []) if nid in self._nodes]
+        inactive_ids = [nid for nid in bucket.get("inactive", []) if nid in self._nodes]
         limit = max(1, min(limit, 50))
+
+        def _hier_sort(nid: str) -> tuple[int, int, str]:
+            n = self._nodes[nid]
+            return (get_hierarchy_info(n)[0], -(n.get("year_be") or 0), nid)
+
+        active_ids.sort(key=_hier_sort)
+        inactive_ids.sort(key=_hier_sort)
 
         return {
             "found": True,
@@ -692,17 +1175,9 @@ class BrainStore:
             "other_matching_topics": matched_keys[1:],
             "active_count": len(active_ids),
             "inactive_count": len(inactive_ids),
-            "active_docs": [
-                self._format_node_brief(self._nodes[nid])
-                for nid in active_ids[:limit]
-                if nid in self._nodes
-            ],
+            "active_docs": [self._format_node_brief(self._nodes[nid]) for nid in active_ids[:limit]],
             "inactive_docs": (
-                [
-                    self._format_node_brief(self._nodes[nid])
-                    for nid in inactive_ids[:limit]
-                    if nid in self._nodes
-                ]
+                [self._format_node_brief(self._nodes[nid]) for nid in inactive_ids[:limit]]
                 if include_inactive
                 else []
             ),

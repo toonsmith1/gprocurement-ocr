@@ -11,6 +11,7 @@ import pytest
 
 from mcp_server.brain_store import (
     BrainStore,
+    normalize_clause_query,
     normalize_compact,
     normalize_section_query,
     normalize_text,
@@ -209,15 +210,19 @@ def test_normalizers():
     assert normalize_compact("กค (กวจ) 0405.3/ว ๒๗๑") == "กคกวจ04053ว271"
     assert normalize_section_query("ม.๕๖") == "มาตรา 56"
     assert normalize_section_query("97") == "มาตรา 97"
+    assert normalize_clause_query("ข้อ ๕๖") == "ข้อ 56"
+    assert normalize_clause_query("161") == "ข้อ 161"
 
 
 def test_brain_store_search_and_doc(sample_brain: Path):
     store = BrainStore(sample_brain)
 
-    # Search by Thai circular number (with Thai numerals)
-    res = store.search_docs("ว ๒๗๑")
+    # Search by Thai circular number (with Thai numerals) + hierarchy grouping
+    res = store.search_docs("ว ๒๗๑", group_by_hierarchy=True)
     assert res["returned"] >= 1
     assert res["results"][0]["id"] == "CIR-2568-69a11f1d"
+    assert res["results"][0]["hierarchy_tier"] == 4
+    assert "4_circular" in res["by_hierarchy"]
     assert "warnings" in res["results"][0]
 
     # Get document by short circular number with pagination
@@ -237,11 +242,15 @@ def test_brain_store_search_and_doc(sample_brain: Path):
     assert st_cancelled["reports"][0]["status"] == "cancelled"
     assert "ห้ามนำไปอ้างอิง" in st_cancelled["reports"][0]["verdict"]
 
-    # Section search
+    # Section & clause search
     sec = store.search_by_section("56", include_inactive=True)
     assert sec["found"] is True
     assert sec["active_count"] == 1
     assert sec["inactive_count"] == 1
+
+    cl = store.search_by_clause("ข้อ 43")
+    assert cl["found"] is True
+    assert cl["active_count"] == 2
 
     # Topic search
     topics_all = store.search_by_topic()
@@ -317,6 +326,7 @@ def test_stdio_transport_end_to_end(sample_brain: Path):
             "get_document",
             "check_legal_status",
             "search_by_section",
+            "search_by_clause",
             "search_by_topic",
             "get_related_docs",
             "list_guides",
@@ -421,3 +431,22 @@ def test_live_gprocurement_brain_queries():
     st = store.check_legal_status("ว 271")
     assert st["found"] is True
     assert st["reports"][0]["status"] == "amended"
+
+    # Regression: single-bidder e-bidding & clause 56 must stay tightly filtered (never 400+ noise)
+    res_ebid = store.search_docs("e-bidding ผู้ยื่นข้อเสนอรายเดียว", group_by_hierarchy=True, limit=10)
+    assert res_ebid["total_matches"] <= 30
+    titles_ebid = [r["title"] for r in res_ebid["results"]]
+    assert any("ข้อ 56" in t for t in titles_ebid)  # ว 350
+    assert any("ระเบียบกระทรวงการคลังว่าด้วยการจัดซื้อจัดจ้าง" in t for t in titles_ebid)
+    assert not any("เงินเพิ่ม" in t for t in titles_ebid)
+    assert not any("คุ้มครองข้อมูลส่วนบุคคล" in t for t in titles_ebid)
+    assert "2_regulation" in res_ebid["by_hierarchy"]
+
+    res_cl56 = store.search_docs("ข้อ 56 ผู้ยื่นข้อเสนอรายเดียว", limit=10)
+    assert res_cl56["total_matches"] <= 30
+    assert "ข้อ 56" in res_cl56["results"][0]["title"]  # ว 350 ranked #1
+    assert any("ผู้ยื่นข้อเสนอรายเดียว" in r["title"] for r in res_cl56["results"])  # ว 453
+
+    cl = store.search_by_clause("ข้อ 56")
+    assert cl["found"] is True
+    assert any("ว350" in r["doc_no"].replace(" ", "") for r in cl["active_docs"])
