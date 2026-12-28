@@ -1,0 +1,4 @@
+# Dependencies for the Dual-mode MCP Server (Stdio + Streamable HTTP)
+mcp>=2.0.0
+uvicorn>=0.30.0
+starlette>=0.38.0
