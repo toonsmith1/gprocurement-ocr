@@ -15,7 +15,10 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from openai import OpenAI
+try:
+    from openai import OpenAI
+except ImportError:
+    OpenAI = None  # type: ignore
 
 from .models import (
     CONTROLLED_TOPICS,
@@ -262,6 +265,11 @@ class AiLegalLinker:
         self._client: Optional[OpenAI] = None
 
     def _get_client(self) -> OpenAI:
+        if OpenAI is None:
+            raise ImportError(
+                "The 'openai' package is required to use AiLegalLinker with an external LLM. "
+                "Install openai or use --no-ai."
+            )
         if self._client is None:
             if not self.config.llm_api_key or self.config.llm_api_key == "your_typhoon_api_key_here":
                 raise ValueError(

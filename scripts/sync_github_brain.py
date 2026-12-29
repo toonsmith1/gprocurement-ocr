@@ -23,7 +23,10 @@ DEFAULT_BRAIN_REPO = "https://github.com/toonsmith1/gprocurement-brain.git"
 
 
 def _run(cmd: List[str], cwd: Path) -> str:
-    res = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, check=True)
+    res = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True)
+    if res.returncode != 0:
+        print(f"Command {' '.join(cmd)} failed in {cwd}:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}", file=sys.stderr)
+        raise subprocess.CalledProcessError(res.returncode, cmd, output=res.stdout, stderr=res.stderr)
     return res.stdout.strip()
 
 
