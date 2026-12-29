@@ -31,7 +31,7 @@ except ImportError:
 SERVER_INSTRUCTIONS = """
 คุณกำลังเชื่อมต่อกับคลังความรู้กฎหมายจัดซื้อจัดจ้างภาครัฐของไทย (Neuro-Link Legal Brain — ฐานข้อมูลไฟล์ Markdown + neuro_graph.json ครอบคลุม พ.ร.บ. 2560, กฎกระทรวง, ระเบียบฯ 2560 และฉบับแก้ไข, หนังสือเวียน กวจ./กรมบัญชีกลาง, ข้อหารือ กวจ., คำวินิจฉัยอุทธรณ์ และคู่มือวิเคราะห์หลัก)
 
-แนวทางการใช้เครื่องมือสำหรับตอบคำถามกฎหมายอย่างแม่นยำ (ยึดลำดับชั้นกฎหมาย):
+แนวทางการใช้เครื่องมือสำหรับตอบคำถามกฎหมายอย่างแม่นยำ (ยึดลำดับชั้นกฎหมาย + กฎการเดินกราฟแบบมีขอบเขต):
 1. เริ่มจาก `search_legal_docs(..., group_by_hierarchy=True)` หรือ `list_guides` เพื่อวางโครงคำตอบตามลำดับชั้นกฎหมาย:
    - ลำดับ 1: พ.ร.บ. จัดซื้อจัดจ้างฯ พ.ศ. 2560
    - ลำดับ 2: กฎกระทรวง และ ระเบียบกระทรวงการคลังฯ พ.ศ. 2560 (พร้อมฉบับแก้ไข)
@@ -39,8 +39,14 @@ SERVER_INSTRUCTIONS = """
    - ลำดับ 4: หนังสือเวียน กวจ. และ กรมบัญชีกลาง
    - ลำดับ 5: ข้อหารือ กวจ., คำวินิจฉัยอุทธรณ์ และกฎหมายที่เกี่ยวข้อง
 2. ใช้ `search_by_section` สำหรับค้นตามมาตรา พ.ร.บ. (เช่น `มาตรา 56`) และ `search_by_clause` สำหรับค้นตามข้อระเบียบฯ พ.ศ. 2560 (เช่น `ข้อ 56`, `ข้อ 161`)
-3. ก่อนอ้างอิงหนังสือเวียนหรือกฎกระทรวงใด ให้ตรวจสอบสถานะด้วย `check_legal_status` เสมอ ห้ามอ้างอิงเอกสารที่ `cancelled` หรือ `superseded` ว่าเป็นกฎหมายปัจจุบัน
-4. หากเอกสารมีสถานะ `amended` ให้ตามอ่านฉบับที่แก้ไขเพิ่มเติม (`amended_by`) ด้วย `get_document` หรือ `get_related_docs`
+3. กฎการไล่สายสถานะกฎหมาย (Mandatory Lifecycle Traversal):
+   - ก่อนอ้างอิงหนังสือเวียนหรือกฎกระทรวงใด ให้ตรวจสถานะด้วย `check_legal_status` เสมอ ห้ามอ้างเอกสารที่ `cancelled` หรือ `superseded` ว่าเป็นกฎหมายปัจจุบัน
+   - หากพบเอกสารสถานะ `amended` หรือ `superseded` ให้เรียก `resolve_legal_chain(identifier)` **ครั้งเดียวจบ** เพื่อไล่สาย `superseded_by` และ `amended_by` จนถึงเอกสารที่มีผลบังคับใช้ปัจจุบัน (`effective_current_docs`) โดยไม่ต้องไล่ทีละก้าวเอง
+4. กฎการขยายเอกสารเกี่ยวข้องและกฎการหยุด (Query-Guided Traversal & Stopping Rules):
+   - เมื่อต้องการหาเอกสารเชื่อมโยงเพิ่มเติม ให้ส่ง `query` เข้า `get_related_docs(identifier, query="<คำถาม>", limit=8)` เสมอ และพิจารณาเฉพาะรายการใน `recommended_next` ที่ตรงคำถาม
+   - **ห้ามวิ่งย้อนกลับ** สาย `amends`/`supersedes` หรือเข้าโหนด `cancelled` เว้นแต่ผู้ใช้ถามประวัติการแก้ไขเปรียบเทียบ
+   - **เพดานการเดินกราฟ:** ขยายสายเชื่อมโยงไม่เกิน **2 ก้าว (Max 2 hops)** และเปิดอ่านฉบับเต็มด้วย `get_document` ไม่เกิน **5–6 ฉบับ** ต่อคำถาม
+   - **จุดหยุด (Stop Immediately):** หยุดเดินกราฟทันทีเมื่อได้ข้อมูลครบ 3 ชั้น (หลักกฎหมายแม่บท + ฉบับแก้ไขล่าสุด + หนังสือเวียน/ข้อยกเว้นที่ `active`) หรือเมื่อ `stop_hint` / `stop_reason` แจ้งว่าถึงปลายสายแล้ว
 5. เมื่อตอบผู้ใช้ ให้ระบุเลขหนังสือ (`doc_no`), ชื่อเรื่อง, ปี พ.ศ., สถานะกฎหมาย และลิงก์อ้างอิง (`source_url`) ให้ชัดเจนเสมอ
 """.strip()
 
@@ -181,13 +187,43 @@ def create_mcp_server(brain_dir: str | Path | None = None) -> tuple[_BaseMCPServ
         )
 
     @mcp.tool()
-    def get_related_docs(identifier: str) -> str:
-        """ไล่สายความเชื่อมโยง (Synapses) ของเอกสาร: ฉบับที่แก้ไข/ถูกแก้ไข, ยกเลิก/ถูกแทนที่ และเอกสารที่เกี่ยวข้อง
+    def get_related_docs(
+        identifier: str,
+        query: str | None = None,
+        include_inactive: bool = False,
+        limit: int = 8,
+    ) -> str:
+        """ไล่สายความเชื่อมโยง (Synapses) ของเอกสารแบบคัดกรองตามคำถาม พร้อมคำแนะนำสายที่ควรถัดไป (recommended_next) และจุดหยุด (stop_hint)
 
         Args:
             identifier: รหัสโหนด, เลขหนังสือ (เช่น "ว 271") หรือชื่อเรื่อง
+            query: คำถามหรือคำสำคัญเพื่อจัดอันดับเอกสารในกลุ่ม related ให้ตรงประเด็นที่สุด (แนะนำให้ส่งเสมอเมื่อขยายกราฟ)
+            include_inactive: หาก True จะรวมเอกสารสถานะ cancelled/superseded ในกลุ่ม related ด้วย (ค่าเริ่มต้น False)
+            limit: จำนวนเอกสารในกลุ่ม related สูงสุดที่คืนค่า (ค่าเริ่มต้น 8, สูงสุด 30)
         """
-        return _to_json(store.get_related_docs(identifier))
+        return _to_json(
+            store.get_related_docs(
+                identifier,
+                query=query,
+                include_inactive=include_inactive,
+                limit=limit,
+            )
+        )
+
+    @mcp.tool()
+    def resolve_legal_chain(
+        identifier: str,
+        max_depth: int = 5,
+    ) -> str:
+        """ไล่สายสถานะกฎหมายแบบอัตโนมัติในครั้งเดียว (superseded_by และ amended_by) พร้อมระบบกันลูป เพื่อหาชุดเอกสารที่มีผลบังคับใช้ปัจจุบัน (effective_current_docs)
+
+        ใช้เครื่องมือนี้ทันทีเมื่อพบเอกสารสถานะ amended หรือ superseded เพื่อลดจำนวนรอบการเรียกเครื่องมือและป้องกันการเดินกราฟวนซ้ำ
+
+        Args:
+            identifier: รหัสโหนด, เลขหนังสือ (เช่น "ว 271", "ว 877") หรือชื่อเรื่อง
+            max_depth: ความลึกสูงสุดในการไล่สาย (ค่าเริ่มต้น 5, สูงสุด 10)
+        """
+        return _to_json(store.resolve_legal_chain(identifier, max_depth=max_depth))
 
     @mcp.tool()
     def list_guides() -> str:

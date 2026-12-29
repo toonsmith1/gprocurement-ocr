@@ -273,6 +273,227 @@ def test_brain_store_search_and_doc(sample_brain: Path):
     assert "2026-12-25" in status["recent_changelog"]
 
 
+def test_query_ranked_get_related_docs(tmp_path: Path):
+    """get_related_docs ranks related neighbors by query, prunes inactive by default, and gives stop hints."""
+    sys_dir = tmp_path / "99_System"
+    sys_dir.mkdir(parents=True)
+    doc_dir = tmp_path / "01_เอกสาร"
+    doc_dir.mkdir(parents=True)
+
+    (doc_dir / "base.md").write_text("# ระเบียบหลัก\n\nเนื้อหาทั่วไป", encoding="utf-8")
+    (doc_dir / "r_penalty.md").write_text("# แนวทางงดหรือลดค่าปรับ\n\nการงดหรือลดค่าปรับตามมาตรา 102", encoding="utf-8")
+    (doc_dir / "r_ebid.md").write_text("# แนวทาง e-bidding\n\nการประกวดราคาอิเล็กทรอนิกส์", encoding="utf-8")
+    (doc_dir / "r_cancelled.md").write_text("# หนังสือเวียนค่าปรับเดิม (ยกเลิก)\n\nยกเลิกแล้ว", encoding="utf-8")
+
+    graph = {
+        "version": 2,
+        "built_at": "2026-12-29T00:00:00+00:00",
+        "meta": {},
+        "hubs": {"sections": {}, "topics": {}, "years": {}},
+        "chains": {"amendments": [], "supersessions": []},
+        "health": {},
+        "nodes": {
+            "REG-BASE": {
+                "id": "REG-BASE",
+                "title": "ระเบียบหลัก",
+                "vault_path": "01_เอกสาร/base.md",
+                "doc_type": "ระเบียบ",
+                "category": "ระเบียบ",
+                "status": "active",
+                "year_be": 2560,
+                "amends": [],
+                "amended_by": [],
+                "supersedes": [],
+                "superseded_by": [],
+                "related": ["CIR-EBID", "CIR-CANCELLED", "CIR-PENALTY"],
+            },
+            "CIR-PENALTY": {
+                "id": "CIR-PENALTY",
+                "title": "แนวทางปฏิบัติการงดหรือลดค่าปรับ",
+                "vault_path": "01_เอกสาร/r_penalty.md",
+                "doc_type": "หนังสือเวียน",
+                "category": "เวียน_กวจ",
+                "status": "active",
+                "year_be": 2568,
+                "summary_1line": "หลักเกณฑ์งดหรือลดค่าปรับตามมาตรา 102",
+                "related": [],
+            },
+            "CIR-EBID": {
+                "id": "CIR-EBID",
+                "title": "แนวทางปฏิบัติ e-bidding",
+                "vault_path": "01_เอกสาร/r_ebid.md",
+                "doc_type": "หนังสือเวียน",
+                "category": "เวียน_กวจ",
+                "status": "active",
+                "year_be": 2569,
+                "summary_1line": "แนวทางการประกวดราคาอิเล็กทรอนิกส์",
+                "related": [],
+            },
+            "CIR-CANCELLED": {
+                "id": "CIR-CANCELLED",
+                "title": "แนวทางงดหรือลดค่าปรับเดิม (ยกเลิก)",
+                "vault_path": "01_เอกสาร/r_cancelled.md",
+                "doc_type": "หนังสือเวียน",
+                "category": "เวียน_กวจ",
+                "status": "cancelled",
+                "year_be": 2564,
+                "summary_1line": "แนวทางงดหรือลดค่าปรับเดิมที่ยกเลิกแล้ว",
+                "related": [],
+            },
+        },
+    }
+    (sys_dir / "neuro_graph.json").write_text(json.dumps(graph, ensure_ascii=False), encoding="utf-8")
+    store = BrainStore(tmp_path)
+
+    # Query-ranked: CIR-PENALTY should rank #1, CIR-CANCELLED should be pruned by default
+    res = store.get_related_docs("REG-BASE", query="งดหรือลดค่าปรับ", limit=5)
+    assert res["found"] is True
+    assert res["related_total"] == 3
+    assert res["related_hidden_inactive"] == 1
+    assert res["related_matched_count"] == 1
+    assert res["related"][0]["id"] == "CIR-PENALTY"
+    assert res["related"][0]["score"] > 0
+    assert all(r["id"] != "CIR-CANCELLED" for r in res["related"])
+    assert any(
+        rec["id"] == "CIR-PENALTY" and rec["priority"] == "query_matched_related"
+        for rec in res["recommended_next"]
+    )
+
+    # With include_inactive=True, cancelled node is returned
+    res_inc = store.get_related_docs("REG-BASE", query="งดหรือลดค่าปรับ", include_inactive=True, limit=5)
+    assert res_inc["related_hidden_inactive"] == 0
+    assert any(r["id"] == "CIR-CANCELLED" for r in res_inc["related"])
+
+    # Unmatched query triggers clear stop_hint
+    res_nomatch = store.get_related_docs("REG-BASE", query="การขึ้นทะเบียนที่ปรึกษาต่างประเทศ", limit=5)
+    assert res_nomatch["related_matched_count"] == 0
+    assert "หยุด" in res_nomatch["stop_hint"]
+
+
+def test_resolve_legal_chain_and_cycle_guard(tmp_path: Path):
+    """resolve_legal_chain walks superseded_by + amended_by deterministically with cycle & depth guards."""
+    sys_dir = tmp_path / "99_System"
+    sys_dir.mkdir(parents=True)
+
+    graph = {
+        "version": 2,
+        "built_at": "2026-12-29T00:00:00+00:00",
+        "meta": {},
+        "hubs": {"sections": {}, "topics": {}, "years": {}},
+        "chains": {"amendments": [], "supersessions": []},
+        "health": {},
+        "nodes": {
+            # Supersession chain: OLD-1 -> OLD-2 -> CURR-3 (amended by CURR-3-AMD)
+            "CIR-OLD-1": {
+                "id": "CIR-OLD-1",
+                "title": "หนังสือเวียนฉบับที่ 1",
+                "doc_type": "หนังสือเวียน",
+                "status": "superseded",
+                "year_be": 2565,
+                "superseded_by": ["CIR-OLD-2"],
+                "amended_by": [],
+            },
+            "CIR-OLD-2": {
+                "id": "CIR-OLD-2",
+                "title": "หนังสือเวียนฉบับที่ 2",
+                "doc_type": "หนังสือเวียน",
+                "status": "superseded",
+                "year_be": 2567,
+                "superseded_by": ["CIR-CURR-3"],
+                "amended_by": [],
+            },
+            "CIR-CURR-3": {
+                "id": "CIR-CURR-3",
+                "title": "หนังสือเวียนฉบับที่ 3 (หลัก)",
+                "doc_type": "หนังสือเวียน",
+                "status": "amended",
+                "year_be": 2568,
+                "superseded_by": [],
+                "amended_by": ["CIR-CURR-3-AMD"],
+            },
+            "CIR-CURR-3-AMD": {
+                "id": "CIR-CURR-3-AMD",
+                "title": "หนังสือเวียนแก้ไขเพิ่มเติมฉบับที่ 3",
+                "doc_type": "หนังสือเวียน",
+                "status": "active",
+                "year_be": 2569,
+                "effective_date": "2569-05-01",
+                "amendment_details": ["แก้ไขข้อ 4 เพิ่มข้อยกเว้น"],
+                "superseded_by": [],
+                "amended_by": [],
+            },
+            # Cancelled dead-end
+            "CIR-DEAD": {
+                "id": "CIR-DEAD",
+                "title": "มาตรการที่ยกเลิกแล้ว",
+                "doc_type": "หนังสือเวียน",
+                "status": "cancelled",
+                "year_be": 2566,
+                "superseded_by": [],
+                "amended_by": [],
+            },
+            # Intentional cycle: CYC-A <-> CYC-B
+            "CYC-A": {
+                "id": "CYC-A",
+                "title": "โหนดวนลูป A",
+                "doc_type": "หนังสือเวียน",
+                "status": "amended",
+                "year_be": 2568,
+                "superseded_by": [],
+                "amended_by": ["CYC-B"],
+            },
+            "CYC-B": {
+                "id": "CYC-B",
+                "title": "โหนดวนลูป B",
+                "doc_type": "หนังสือเวียน",
+                "status": "amended",
+                "year_be": 2569,
+                "superseded_by": [],
+                "amended_by": ["CYC-A"],
+            },
+        },
+    }
+    (sys_dir / "neuro_graph.json").write_text(json.dumps(graph, ensure_ascii=False), encoding="utf-8")
+    store = BrainStore(tmp_path)
+
+    # 1. Full multi-hop supersession + amendment chain in 1 call
+    chain = store.resolve_legal_chain("CIR-OLD-1")
+    assert chain["found"] is True
+    assert chain["is_source_still_effective"] is False
+    assert [d["id"] for d in chain["supersession_path"]] == [
+        "CIR-OLD-1",
+        "CIR-OLD-2",
+        "CIR-CURR-3",
+    ]
+    assert [d["id"] for d in chain["effective_current_docs"]] == [
+        "CIR-CURR-3",
+        "CIR-CURR-3-AMD",
+    ]
+    assert chain["amendments"][0]["id"] == "CIR-CURR-3-AMD"
+    assert chain["amendments"][0]["amendment_details"] == ["แก้ไขข้อ 4 เพิ่มข้อยกเว้น"]
+    assert chain["stats"]["cycle_detected"] is False
+    assert chain["stats"]["truncated"] is False
+
+    # 2. Cancelled dead-end -> empty effective_current_docs
+    dead = store.resolve_legal_chain("CIR-DEAD")
+    assert dead["found"] is True
+    assert dead["is_source_still_effective"] is False
+    assert dead["effective_current_docs"] == []
+    assert "ห้ามนำไปอ้างอิง" in dead["verdict"]
+
+    # 3. Cycle protection terminates cleanly
+    cyc = store.resolve_legal_chain("CYC-A", max_depth=5)
+    assert cyc["found"] is True
+    assert cyc["stats"]["cycle_detected"] is True
+    assert cyc["stats"]["nodes_visited"] == 2
+    assert "วนซ้ำ" in cyc["stop_reason"]
+
+    # 4. max_depth truncation
+    trunc = store.resolve_legal_chain("CIR-OLD-1", max_depth=1)
+    assert trunc["stats"]["truncated"] is True
+    assert trunc["stats"]["max_depth_reached"] == 1
+
+
 def test_stdio_transport_end_to_end(sample_brain: Path):
     """Spawn the actual MCP server over stdio and exchange JSON-RPC messages."""
     proc = subprocess.Popen(
@@ -329,6 +550,7 @@ def test_stdio_transport_end_to_end(sample_brain: Path):
             "search_by_clause",
             "search_by_topic",
             "get_related_docs",
+            "resolve_legal_chain",
             "list_guides",
             "get_brain_status",
         }.issubset(tool_names)

@@ -1183,8 +1183,17 @@ class BrainStore:
             ),
         }
 
-    def get_related_docs(self, identifier: str) -> dict[str, Any]:
-        """Traverse legal synapses (amends, amended_by, supersedes, superseded_by, related)."""
+    def get_related_docs(
+        self,
+        identifier: str,
+        *,
+        query: str | None = None,
+        include_inactive: bool = False,
+        limit: int = 8,
+    ) -> dict[str, Any]:
+        """Traverse legal synapses with optional query-guided ranking, inactive pruning, and stop hints."""
+        self._reload_if_needed()
+        limit = max(1, min(limit, 30))
         nid = self.resolve_node_id(identifier)
         if not nid:
             return {"found": False, "error": f"ไม่พบเอกสาร '{identifier}'"}
@@ -1200,16 +1209,325 @@ class BrainStore:
                     out.append({"id": ref, "title": "(external/unresolved)"})
             return out
 
+        amends = resolve_list(node.get("amends") or [])
+        amended_by = resolve_list(node.get("amended_by") or [])
+        supersedes = resolve_list(node.get("supersedes") or [])
+        superseded_by = resolve_list(node.get("superseded_by") or [])
+
+        raw_related: list[str] = list(dict.fromkeys(node.get("related") or []))
+        related_total = len(raw_related)
+        resolved_related_ids: list[str] = []
+        unresolved_related: list[dict[str, Any]] = []
+        hidden_inactive = 0
+
+        for ref in raw_related:
+            if ref in self._nodes:
+                st = (self._nodes[ref].get("status") or "active").lower()
+                if not include_inactive and st in ("cancelled", "superseded"):
+                    hidden_inactive += 1
+                    continue
+                resolved_related_ids.append(ref)
+            else:
+                unresolved_related.append({"id": ref, "title": "(external/unresolved)"})
+
+        related_items: list[dict[str, Any]] = []
+        related_matched_count = 0
+        q_clean = (query or "").strip()
+
+        if q_clean and resolved_related_ids:
+            parsed = _parse_query(q_clean)
+            concept_idfs = self._compute_concept_idfs(resolved_related_ids, parsed["concepts"])
+            scored: list[tuple[float, float, str, str | None]] = []
+            for ref in resolved_related_ids:
+                sc, cov, snip = self._score_node(ref, parsed, concept_idfs, use_body=False)
+                scored.append((sc, cov, ref, snip))
+
+            positive_count = sum(1 for sc, _, _, _ in scored if sc > 0)
+            if positive_count < min(3, len(resolved_related_ids)) and (
+                parsed["concepts"] or parsed["clauses"] or parsed["sections"]
+            ):
+                scored = []
+                for ref in resolved_related_ids:
+                    sc, cov, snip = self._score_node(ref, parsed, concept_idfs, use_body=True)
+                    scored.append((sc, cov, ref, snip))
+
+            scored.sort(
+                key=lambda x: (
+                    -x[0],
+                    0 if (self._nodes[x[2]].get("status") or "active") in ("active", "amended") else 1,
+                    get_hierarchy_info(self._nodes[x[2]])[0],
+                    -(self._nodes[x[2]].get("year_be") or 0),
+                    x[2],
+                )
+            )
+            related_matched_count = sum(1 for sc, _, _, _ in scored if sc > 0)
+            for sc, _cov, ref, snip in scored[:limit]:
+                item = self._format_node_brief(self._nodes[ref], score=sc if sc > 0 else None)
+                if snip:
+                    item["snippet"] = snip
+                related_items.append(item)
+        else:
+            resolved_related_ids.sort(
+                key=lambda ref: (
+                    0 if (self._nodes[ref].get("status") or "active") in ("active", "amended") else 1,
+                    get_hierarchy_info(self._nodes[ref])[0],
+                    -(self._nodes[ref].get("year_be") or 0),
+                    ref,
+                )
+            )
+            for ref in resolved_related_ids[:limit]:
+                related_items.append(self._format_node_brief(self._nodes[ref]))
+
+        if len(related_items) < limit and unresolved_related:
+            related_items.extend(unresolved_related[: limit - len(related_items)])
+
+        recommended_next: list[dict[str, Any]] = []
+        for item in superseded_by:
+            recommended_next.append(
+                {
+                    "id": item["id"],
+                    "title": item.get("title", ""),
+                    "priority": "mandatory_supersession",
+                    "reason": "เอกสารถูกยกเลิก/แทนที่ ต้องตามไปอ่านฉบับที่แทนที่",
+                }
+            )
+        for item in amended_by:
+            recommended_next.append(
+                {
+                    "id": item["id"],
+                    "title": item.get("title", ""),
+                    "priority": "mandatory_amendment",
+                    "reason": "เอกสารถูกแก้ไขเพิ่มเติม ต้องอ่านควบคู่กับฉบับแก้ไข",
+                }
+            )
+        if q_clean:
+            for item in related_items:
+                if item.get("score") and item.get("status") in ("active", "amended"):
+                    recommended_next.append(
+                        {
+                            "id": item["id"],
+                            "title": item.get("title", ""),
+                            "priority": "query_matched_related",
+                            "score": item["score"],
+                            "reason": "เอกสารเกี่ยวข้องที่ตรงกับคำถาม",
+                        }
+                    )
+                    if sum(1 for r in recommended_next if r["priority"] == "query_matched_related") >= 3:
+                        break
+
+        if superseded_by or amended_by:
+            stop_hint = "แนะนำให้เรียก resolve_legal_chain เพื่อไล่สายการแก้ไข/ยกเลิกให้จบในครั้งเดียว"
+        elif q_clean and related_matched_count == 0:
+            stop_hint = "ไม่พบเอกสารเกี่ยวข้องที่ตรงกับคำถามเพิ่มเติม — สามารถหยุดการไล่สายจากโหนดนี้ได้"
+        else:
+            stop_hint = "เอกสารนี้ไม่มีฉบับแก้ไข/ยกเลิกต่อ หากได้หลักกฎหมายและแนวปฏิบัติครบแล้วให้หยุดการไล่สาย"
+
         return {
             "found": True,
             "source": self._format_node_brief(node),
-            "amends": resolve_list(node.get("amends") or []),
-            "amended_by": resolve_list(node.get("amended_by") or []),
-            "supersedes": resolve_list(node.get("supersedes") or []),
-            "superseded_by": resolve_list(node.get("superseded_by") or []),
-            "related": resolve_list(node.get("related") or []),
+            "query": q_clean or None,
+            "amends": amends,
+            "amended_by": amended_by,
+            "supersedes": supersedes,
+            "superseded_by": superseded_by,
+            "related_total": related_total,
+            "related_returned": len(related_items),
+            "related_hidden_inactive": hidden_inactive,
+            "related_matched_count": related_matched_count if q_clean else None,
+            "related": related_items,
+            "recommended_next": recommended_next,
+            "stop_hint": stop_hint,
             "cites_sections": node.get("cites_sections") or [],
             "cites_circulars": node.get("cites_circulars") or [],
+        }
+
+    def resolve_legal_chain(
+        self,
+        identifier: str,
+        *,
+        max_depth: int = 5,
+    ) -> dict[str, Any]:
+        """Deterministically traverse forward lifecycle edges (superseded_by, amended_by) with cycle protection.
+
+        Solves the full amendment/supersession chain in one bounded call so the AI does not hop blindly.
+        """
+        self._reload_if_needed()
+        max_depth = max(1, min(max_depth, 10))
+        start_id = self.resolve_node_id(identifier)
+        if not start_id:
+            return {"found": False, "error": f"ไม่พบเอกสาร '{identifier}'"}
+
+        source_node = self._nodes[start_id]
+        visited: set[str] = {start_id}
+        cycle_detected = False
+        truncated = False
+        max_depth_reached = 0
+        traversal_steps: list[dict[str, Any]] = []
+
+        # BFS over forward lifecycle edges: superseded_by first, then amended_by
+        queue: list[tuple[str, int]] = [(start_id, 0)]
+        supersession_ids: list[str] = [start_id]
+        supersession_terminal_ids: list[str] = []
+        amendment_records: list[dict[str, Any]] = []
+        seen_amendment_pairs: set[tuple[str, str]] = set()
+
+        while queue:
+            curr_id, depth = queue.pop(0)
+            curr_node = self._nodes.get(curr_id)
+            if not curr_node:
+                continue
+
+            sup_targets = [x for x in (curr_node.get("superseded_by") or []) if x in self._nodes]
+            amd_targets = [x for x in (curr_node.get("amended_by") or []) if x in self._nodes]
+
+            if not sup_targets and curr_id in supersession_ids:
+                if curr_id not in supersession_terminal_ids:
+                    supersession_terminal_ids.append(curr_id)
+
+            if depth >= max_depth:
+                if sup_targets or amd_targets:
+                    truncated = True
+                if curr_id in supersession_ids and curr_id not in supersession_terminal_ids:
+                    supersession_terminal_ids.append(curr_id)
+                continue
+
+            for target_id in sup_targets:
+                t_node = self._nodes[target_id]
+                traversal_steps.append(
+                    {
+                        "from_id": curr_id,
+                        "relation": "superseded_by",
+                        "to_id": target_id,
+                        "depth": depth + 1,
+                        "to_status": t_node.get("status") or "active",
+                        "to_title": t_node.get("title") or "",
+                        "to_doc_no": t_node.get("doc_no") or "",
+                        "effective_date": t_node.get("effective_date") or "",
+                    }
+                )
+                if target_id in visited:
+                    cycle_detected = True
+                    continue
+                visited.add(target_id)
+                max_depth_reached = max(max_depth_reached, depth + 1)
+                if target_id not in supersession_ids:
+                    supersession_ids.append(target_id)
+                queue.append((target_id, depth + 1))
+
+            for target_id in amd_targets:
+                t_node = self._nodes[target_id]
+                traversal_steps.append(
+                    {
+                        "from_id": curr_id,
+                        "relation": "amended_by",
+                        "to_id": target_id,
+                        "depth": depth + 1,
+                        "to_status": t_node.get("status") or "active",
+                        "to_title": t_node.get("title") or "",
+                        "to_doc_no": t_node.get("doc_no") or "",
+                        "effective_date": t_node.get("effective_date") or "",
+                        "amendment_details": t_node.get("amendment_details") or [],
+                    }
+                )
+                pair = (curr_id, target_id)
+                if pair not in seen_amendment_pairs:
+                    seen_amendment_pairs.add(pair)
+                    brief = self._format_node_brief(t_node)
+                    brief["amends_target"] = curr_id
+                    brief["amendment_details"] = t_node.get("amendment_details") or []
+                    amendment_records.append(brief)
+                if target_id in visited:
+                    cycle_detected = True
+                    continue
+                visited.add(target_id)
+                max_depth_reached = max(max_depth_reached, depth + 1)
+                queue.append((target_id, depth + 1))
+
+        # Determine effective_current_docs: active/amended terminal base docs + their active/amended amendments
+        effective_ids: list[str] = []
+        active_bases = [
+            tid
+            for tid in supersession_terminal_ids
+            if (self._nodes[tid].get("status") or "active") in ("active", "amended")
+        ]
+        for bid in active_bases:
+            if bid not in effective_ids:
+                effective_ids.append(bid)
+
+        # Include active/amended amendments reachable from active bases (or from start if start is active/amended)
+        if active_bases:
+            amd_queue = list(active_bases)
+            amd_seen = set(active_bases)
+            while amd_queue:
+                cid = amd_queue.pop(0)
+                cnode = self._nodes.get(cid)
+                if not cnode:
+                    continue
+                for aid in cnode.get("amended_by") or []:
+                    if aid not in self._nodes or aid in amd_seen:
+                        continue
+                    amd_seen.add(aid)
+                    ast = (self._nodes[aid].get("status") or "active").lower()
+                    if ast in ("active", "amended"):
+                        if aid not in effective_ids:
+                            effective_ids.append(aid)
+                        amd_queue.append(aid)
+                    elif ast == "superseded":
+                        # Follow superseded amendment to its replacement if active
+                        for rep in self._nodes[aid].get("superseded_by") or []:
+                            if rep in self._nodes and rep not in amd_seen:
+                                amd_seen.add(rep)
+                                if (self._nodes[rep].get("status") or "active") in ("active", "amended"):
+                                    if rep not in effective_ids:
+                                        effective_ids.append(rep)
+                                    amd_queue.append(rep)
+
+        effective_current_docs = []
+        for eid in effective_ids:
+            enode = self._nodes[eid]
+            brief = self._format_node_brief(enode)
+            brief["amendment_details"] = enode.get("amendment_details") or []
+            effective_current_docs.append(brief)
+
+        supersession_path = [self._format_node_brief(self._nodes[sid]) for sid in supersession_ids]
+        amendment_records.sort(key=lambda r: (r.get("year_be") or 0, r.get("id") or ""))
+
+        source_status = (source_node.get("status") or "active").lower()
+        is_source_still_effective = source_status in ("active", "amended")
+
+        if source_status == "cancelled" and not effective_current_docs:
+            verdict = "ห้ามนำไปอ้างอิงเป็นกฎหมายปัจจุบัน — เอกสารถูกยกเลิกแล้วและไม่มีฉบับแทนที่"
+        elif source_status in ("superseded", "cancelled") and effective_current_docs:
+            verdict = "เอกสารถูกยกเลิก/แทนที่แล้ว — ให้ใช้อ้างอิงเอกสารใน effective_current_docs แทน"
+        elif source_status == "amended" and len(effective_current_docs) > 1:
+            verdict = "เอกสารยังมีผลบังคับใช้แต่มีการแก้ไขเพิ่มเติม — ต้องอ่านควบคู่กับฉบับแก้ไขทั้งหมดใน effective_current_docs"
+        else:
+            verdict = "เอกสารมีผลบังคับใช้เป็นปัจจุบันสมบูรณ์ — ไม่มีการแก้ไขหรือยกเลิกต่อ"
+
+        if truncated:
+            stop_reason = f"หยุดที่ความลึกสูงสุด max_depth={max_depth} (อาจมีสายเชื่อมโยงต่ออีก)"
+        elif cycle_detected:
+            stop_reason = "หยุดอัตโนมัติเนื่องจากตรวจพบการอ้างอิงวนซ้ำ (cycle protection)"
+        else:
+            stop_reason = "ถึงโหนดปลายทางที่มีผลบังคับใช้ครบถ้วนแล้ว — ไม่ต้องไล่สายสถานะกฎหมายต่อ"
+
+        return {
+            "found": True,
+            "source": self._format_node_brief(source_node),
+            "verdict": verdict,
+            "is_source_still_effective": is_source_still_effective,
+            "effective_current_docs": effective_current_docs,
+            "supersession_path": supersession_path,
+            "amendments": amendment_records,
+            "traversal_steps": traversal_steps,
+            "stats": {
+                "max_depth": max_depth,
+                "max_depth_reached": max_depth_reached,
+                "nodes_visited": len(visited),
+                "cycle_detected": cycle_detected,
+                "truncated": truncated,
+            },
+            "stop_reason": stop_reason,
         }
 
     def list_guides(self) -> dict[str, Any]:
