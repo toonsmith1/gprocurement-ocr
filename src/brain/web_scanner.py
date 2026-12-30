@@ -2984,8 +2984,10 @@ def write_web_scanner(
 2. เปิดแอป **Obsidian** → **Open folder as vault** → เลือกโฟลเดอร์ `gprocurement-brain`
 3. เริ่มจากบุ๊กมาร์ก `00_MOC/BRAIN_MAP.md` หรือกด `Ctrl+G` / `Cmd+G` ดู Graph View (ตั้งค่าสีและ Bookmarks ไว้ให้แล้ว)
 
-## 🔌 เชื่อมต่อกับ AI Agent ผ่าน MCP Server
-สามารถให้ AI Agent (เช่น Antigravity, Claude) สืบค้นคลังกฎหมายนี้โดยตรงพร้อมระบบตรวจสอบสถานะกฎหมาย (`active` / `amended` / `superseded` / `cancelled`) ดูคู่มือได้ที่ [toonsmith1/gprocurement-ocr/mcp_server](https://github.com/toonsmith1/gprocurement-ocr/tree/main/mcp_server)
+## 🔌 เชื่อมต่อกับ AI Agent ผ่าน MCP Server & คู่มือฉบับสมบูรณ์
+- **คู่มือการใช้งานและการติดตั้ง (3D WebGL / Obsidian / MCP Server):** [BRAIN_AND_MCP_GUIDE.md](https://github.com/toonsmith1/gprocurement-ocr/blob/main/docs/BRAIN_AND_MCP_GUIDE.md)
+- **เอกสารอ้างอิง MCP Server (`gprocurement-legal-brain`):** [toonsmith1/gprocurement-ocr/mcp_server](https://github.com/toonsmith1/gprocurement-ocr/tree/main/mcp_server)
+- **คู่มือติดตั้งระบบ OCR & Crawler:** [USER_MANUAL.md](https://github.com/toonsmith1/gprocurement-ocr/blob/main/docs/USER_MANUAL.md) ([PDF](https://github.com/toonsmith1/gprocurement-ocr/blob/main/docs/USER_MANUAL.pdf))
 
 ## 📊 สถานะสมองล่าสุด
 - **อัปเดตล่าสุด:** `{graph_data.get('built_at', '')}`

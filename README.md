@@ -11,7 +11,17 @@
 
 > 🔬 **ทดลองใช้งานทันที (ไม่ต้องติดตั้ง):** [3D WebGL Neuro-Link Observatory](https://toonsmith1.github.io/gprocurement-brain/)  
 > 🗂️ **คลังความรู้ Obsidian Vault:** [toonsmith1/gprocurement-brain](https://github.com/toonsmith1/gprocurement-brain)  
-> 🔌 **คู่มือเชื่อมต่อ MCP Server:** [mcp_server/README.md](mcp_server/README.md)
+> 📘 **คู่มือการติดตั้งและใช้งานฉบับสมบูรณ์:** [Brain & MCP Guide](docs/BRAIN_AND_MCP_GUIDE.md) · [OCR & Seedhost Manual (MD)](docs/USER_MANUAL.md) · [OCR Manual (PDF)](docs/USER_MANUAL.pdf) · [MCP Technical Reference](mcp_server/README.md)
+
+---
+
+## 📚 คู่มือการติดตั้งและใช้งาน (Documentation)
+
+| คู่มือ | เหมาะสำหรับ | รูปแบบ |
+|---|---|---|
+| **[คู่มือ Neuro-Link Brain, Obsidian & MCP Server](docs/BRAIN_AND_MCP_GUIDE.md)** | ผู้ใช้ทั่วไป, เจ้าหน้าที่พัสดุ, และนักพัฒนาที่ต้องการเปิด 3D WebGL / Obsidian / เชื่อมต่อ AI Agent ผ่าน MCP | Markdown |
+| **[คู่มือติดตั้งและใช้งานระบบ Crawler & Typhoon OCR](docs/USER_MANUAL.md)** | ผู้ดูแลระบบที่ต้องการติดตั้ง `run.py` บน Seedhost.eu / Linux, ตั้งค่า `.env`, `urls.txt`, `tmux`/`nohup` | Markdown / [PDF](docs/USER_MANUAL.pdf) |
+| **[เอกสารอ้างอิง MCP Server](mcp_server/README.md)** | นักพัฒนาที่ต้องการตั้งค่า `mcp_config.json`, Streamable HTTP, Bearer Auth และดูรายละเอียด MCP Tools | Markdown |
 
 ---
 
@@ -77,6 +87,7 @@ gprocurement-ocr/
 │   ├── brain_store.py          # ตัวค้นหาและไล่สายกราฟแบบ Deterministic + Auto-reload
 │   └── README.md               # คู่มือการติดตั้งและเชื่อมต่อ MCP Server
 ├── scripts/                    # สคริปต์อัตโนมัติ (Drive Sync, GitHub Mirror, Batch Enrichment, Cron)
+├── docs/                       # คู่มือการติดตั้งและใช้งาน (USER_MANUAL.md/.pdf, BRAIN_AND_MCP_GUIDE.md)
 ├── guides/                     # บทวิเคราะห์และคู่มือหลักด้านกฎหมายจัดซื้อจัดจ้างภาครัฐ
 ├── state/                      # สถานะระบบ, แคชการวิเคราะห์, Legal Overrides และ Changelog
 └── tests/                      # ชุดทดสอบอัตโนมัติ (pytest)
