@@ -1,100 +1,176 @@
-# gprocurement-ocr
+# 🧠 gprocurement-ocr & Neuro-Link Legal Brain
 
-สคริปต์ Python อัตโนมัติสำหรับดึงไฟล์ PDF กฎ/ระเบียบ จาก `www.gprocurement.go.th` (รองรับหลายหมวดผ่าน `urls.txt` และไล่ Pagination ครบทุกหน้า) แล้วแปลงเป็นไฟล์ Markdown (`.md`) ด้วย **Typhoon OCR API**
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
+[![MCP Server](https://img.shields.io/badge/MCP-Model%20Context%20Protocol-8A2BE2.svg)](mcp_server/README.md)
+[![Live 3D Observatory](https://img.shields.io/badge/Live%20Demo-3D%20WebGL%20Observatory-00C853.svg)](https://toonsmith1.github.io/gprocurement-brain/)
 
-ออกแบบมาให้รันนิ่งๆ บน Shared Hosting เช่น **Seedhost.eu** (`Python 3.10+`, ไม่มีสิทธิ์ `root`/`sudo`, ไม่ต้องติดตั้ง `poppler-utils`)
+**ระบบคลังความรู้กฎหมายจัดซื้อจัดจ้างภาครัฐอัจฉริยะ (Thai Public Procurement Knowledge Graph, AI OCR Pipeline & MCP Server)**
 
-## จุดเด่น
-- **ไม่ต้องใช้ Poppler / Playwright:** ใช้ `pypdfium2` (wheel สำเร็จรูป ~4 MB รองรับ Python 3.10+) แปลง PDF เป็น PNG ทีละหน้า แล้วส่งเข้า `typhoon-ocr` โดยตรง
-- **รองรับหลายหมวด & Pagination อัตโนมัติ:** ไล่หน้าถัดไปครบทุกหน้าด้วย `urllib.parse.urljoin` พร้อมระบบป้องกัน pagination loop
-- **กันโหลดซ้ำ/กัน OCR ซ้ำ:** ใช้ WCM `<UUID>` เป็น key เก็บใน `state/processed.json` แบบ atomic write (หยุดกลางคันแล้วรันใหม่ทำต่อได้ทันที)
-- **กรองเอกสารที่ยกเลิกอย่างแม่นยำ:** ตรวจจับทั้งรูปแบบข้อความ เช่น `(ยกเลิก)`, `[ยกเลิก]`, `ยกเลิกแล้ว`, `(ยกเลิกโดย...)` และ HTML strikethrough (`<s>`, `<del>`, `line-through`) โดย **ไม่ข้าม** เอกสารฉบับใหม่ที่ชื่อขึ้นต้นด้วย "ยกเลิก..." และบันทึกหลักฐานลง `state/processed.json` (`"status": "skipped_cancelled"`) + ตารางสรุปใน `output/CANCELLED_INDEX.md`
-- **สุภาพต่อเว็บต้นทางและ API:** หน่วงเวลาสุ่ม 2–5 วินาทีระหว่าง request และหน่วงระหว่างหน้า OCR พร้อม retry + backoff อัตโนมัติ
+โปรเจ็ค LegalTech / GovTech แบบครบวงจรสำหรับจัดเก็บ แปลงเอกสารราชการด้วย AI OCR เชื่อมโยงโครงข่ายกฎหมาย (**Neuro-Link Legal Brain**) ติดตามวงจรชีวิตกฎหมายที่ถูกแก้ไขหรือยกเลิกโดยอัตโนมัติ และเปิดช่องทางมาตรฐาน **Model Context Protocol (MCP)** ให้ AI Agent สืบค้นตัวบทกฎหมายได้อย่างแม่นยำ
 
-## โครงสร้างโปรเจ็ค
-```text
-gprocurement-ocr/
-├── run.py                  # สคริปต์หลัก รันคำสั่งเดียวจบ
-├── urls.txt                # รายการ URL หมวดเอกสาร (1 URL ต่อ 1 บรรทัด)
-├── requirements.txt        # Dependencies (pure wheels ไม่ต้องใช้ sudo/poppler)
-├── .env.example            # ตัวอย่างไฟล์ตั้งค่า
-├── .gitignore
-├── src/
-│   ├── config.py           # โหลดค่าจาก .env
-│   ├── urls_loader.py      # อ่าน urls.txt และตั้งชื่อโฟลเดอร์หมวด
-│   ├── crawler.py          # ดึงหน้า HTML, ไล่ pagination, โหลด PDF
-│   ├── cancelled.py        # ตรวจจับเอกสารที่ยกเลิก
-│   ├── ocr.py              # แปลง PDF -> PNG (pypdfium2) -> Typhoon OCR -> .md
-│   └── state.py            # จัดการ state/processed.json และ output/CANCELLED_INDEX.md
-├── tests/
-│   └── test_pipeline.py    # Unit tests
-├── output/                 # ผลลัพธ์ .md แยกตามโฟลเดอร์หมวด + CANCELLED_INDEX.md
-├── state/                  # state/processed.json
-├── tmp_pdfs/               # PDF ชั่วคราว (ลบอัตโนมัติถ้า KEEP_PDF=false)
-└── logs/                   # logs/run.log
+> 🔬 **ทดลองใช้งานทันที (ไม่ต้องติดตั้ง):** [3D WebGL Neuro-Link Observatory](https://toonsmith1.github.io/gprocurement-brain/)  
+> 🗂️ **คลังความรู้ Obsidian Vault:** [toonsmith1/gprocurement-brain](https://github.com/toonsmith1/gprocurement-brain)  
+> 🔌 **คู่มือเชื่อมต่อ MCP Server:** [mcp_server/README.md](mcp_server/README.md)
+
+---
+
+## ✨ จุดเด่นและสถาปัตยกรรมหลัก (Key Capabilities)
+
+### 1. 📄 Automated Legal Crawler & Typhoon AI OCR Pipeline (`run.py`)
+- **Zero Poppler / Zero Playwright:** ใช้ `pypdfium2` แปลงไฟล์ PDF จาก `www.gprocurement.go.th` เป็นภาพทีละหน้า แล้วส่งแปลงเป็น Markdown ด้วย **Typhoon OCR API** (รันได้แม้บน Shared Hosting ที่ไม่มีสิทธิ์ `root`/`sudo`)
+- **Resumable & Checkpoint-Safe:** จัดการสถานะด้วย WCM `<UUID>` แบบ atomic write (`state/processed.json`) พร้อมระบบแบ่งประมวลผลเอกสารขนาดใหญ่ 100–300 หน้า (`OCR_CHUNK_SIZE`) และ checkpoint ทีละหน้า
+- **Accurate Cancellation Detection:** ตรวจจับเอกสารที่ถูกยกเลิกทั้งจากข้อความ `(ยกเลิก)`, `(ยกเลิกโดย...)` และ HTML strikethrough (`<s>`, `<del>`) พร้อมบันทึกหลักฐานใน `CANCELLED_INDEX.md`
+
+### 2. 🧠 Neuro-Link Legal Brain & Lifecycle Radar (`build_brain.py`)
+- **Deterministic + AI-Verified Knowledge Graph:** เชื่อมโยงโครงข่ายกฎหมายจัดซื้อจัดจ้างภาครัฐของไทยกว่า **530+ ฉบับ** (พ.ร.บ. พ.ศ. 2560, กฎกระทรวง, ระเบียบกระทรวงการคลัง, ประกาศราคากลาง, หนังสือเวียน กวจ./กรมบัญชีกลาง, คำวินิจฉัยอุทธรณ์, ข้อหารือ กวจ. และกฎหมายที่เกี่ยวข้อง) กว่า **8,500+ ไซแนปส์ (Synapses)**
+- **Legal Lifecycle & Cascade Stale Warnings:** แยกสถานะกฎหมายอัตโนมัติ (`active` / `amended` / `superseded` / `cancelled`) บันทึกประวัติการเปลี่ยนแปลงใน `LEGAL_CHANGELOG.md` และแจ้งเตือนผลกระทบลูกโซ่เมื่อกฎหมายแม่บทมีการแก้ไขเพิ่มเติม
+- **3D WebGL Observatory & Obsidian Vault:** สร้างหน้าเว็บสำรวจกราฟ 3 มิติแบบอินเทอร์แอกทีฟ (`index.html`) และคลัง Obsidian พร้อม Topic Hubs, Section Hubs และ Daily Digest
+
+### 3. 🔌 Dual-mode MCP Server for AI Agents (`mcp_server/`)
+- **Model Context Protocol (`gprocurement-legal-brain`):** เปิดให้ AI Agent (เช่น Antigravity, Claude, หรือ MCP clients อื่นๆ) เรียกใช้งานเครื่องมือสืบค้นกฎหมายแบบ Deterministic 100% (Zero LLM cost)
+- **Hallucination Guardrails:** คืนค่าพร้อมคำเตือนสถานะกฎหมายและสายการแก้ไขเพิ่มเติม (`search_legal_docs`, `get_document`, `check_legal_status`, `search_by_section`, `search_by_topic`, `get_related_docs`, `resolve_legal_chain`, `list_guides`) ป้องกันไม่ให้ AI อ้างอิงหนังสือเวียนที่ถูกยกเลิกไปแล้ว
+- **Dual Transport & Auto-Reload:** รองรับทั้ง **Local Stdio** และ **Remote Streamable HTTP** (`/mcp`, `/health`, Bearer Token Auth) พร้อมโหลดกราฟใหม่อัตโนมัติเมื่อข้อมูลอัปเดต
+
+---
+
+## 🏗️ สถาปัตยกรรมระบบ (System Architecture)
+
+```mermaid
+flowchart LR
+    A["gprocurement.go.th<br/>(PDF กฎหมาย & หนังสือเวียน)"] -->|Crawler + pypdfium2| B["Typhoon OCR API<br/>(Markdown Extraction)"]
+    B -->|Two-Folder Separation| C["Google Drive<br/>gprocurement-ocr/ (Read-Only Source)"]
+    C -->|Deterministic Rules + AI Verification| D["Neuro-Link Brain Engine<br/>(build_brain.py)"]
+    D --> E["3D WebGL Observatory<br/>(GitHub Pages)"]
+    D --> F["Obsidian Vault<br/>(gprocurement-brain)"]
+    D --> G["MCP Server<br/>(Stdio / Streamable HTTP)"]
+    G --> H["AI Agents<br/>(Legal Q&A / Compliance Audit)"]
 ```
 
-## การติดตั้ง (บน Seedhost.eu หรือเครื่องทั่วไป)
+---
 
+## 📁 โครงสร้างโปรเจ็ค (Project Structure)
+
+```text
+gprocurement-ocr/
+├── run.py                      # สคริปต์ Crawler & Typhoon OCR Pipeline
+├── build_brain.py              # เครื่องมือสร้าง Neuro-Link Legal Brain (Vault + Graph + 3D WebGL)
+├── urls.txt                    # รายการ URL หมวดกฎหมายหลัก
+├── urls_consultations.txt      # รายการ URL ข้อหารือ กวจ.
+├── requirements.txt            # Python dependencies (pure wheels)
+├── .env.example                # ตัวอย่างไฟล์ตั้งค่าสภาพแวดล้อม
+├── LICENSE                     # สัญญาอนุญาต MIT
+├── src/
+│   ├── crawler.py              # ดึงหน้า HTML, ไล่ pagination และดาวน์โหลด PDF
+│   ├── cancelled.py            # ตรวจจับเอกสารที่ถูกยกเลิกและ strikethrough
+│   ├── ocr.py                  # แปลง PDF -> PNG (pypdfium2) -> Typhoon OCR -> Markdown
+│   ├── state.py                # จัดการ state/processed.json และ CANCELLED_INDEX.md
+│   └── brain/
+│       ├── models.py           # โครงสร้างข้อมูล Neuron, Controlled Topics, BrainConfig
+│       ├── extractor.py        # สกัดมาตรา ข้อ หนังสือเวียน และเมทาดาทากฎหมาย
+│       ├── graph.py            # สร้างไซแนปส์สองทาง, Legal Lifecycle และ Cascade Warnings
+│       ├── ai_linker.py        # จัดการแคชการวิเคราะห์และตรวจสอบความถูกต้องของความสัมพันธ์
+│       ├── vault_writer.py     # สร้าง Obsidian Vault, MOCs, Legal Changelog และ Daily Digest
+│       └── web_scanner.py      # สร้าง 3D WebGL Observatory (index.html)
+├── mcp_server/                 # Dual-mode Model Context Protocol (MCP) Server
+│   ├── server.py               # MCP Tools, Resources และ Prompts (Stdio & Streamable HTTP)
+│   ├── brain_store.py          # ตัวค้นหาและไล่สายกราฟแบบ Deterministic + Auto-reload
+│   └── README.md               # คู่มือการติดตั้งและเชื่อมต่อ MCP Server
+├── scripts/                    # สคริปต์อัตโนมัติ (Drive Sync, GitHub Mirror, Batch Enrichment, Cron)
+├── guides/                     # บทวิเคราะห์และคู่มือหลักด้านกฎหมายจัดซื้อจัดจ้างภาครัฐ
+├── state/                      # สถานะระบบ, แคชการวิเคราะห์, Legal Overrides และ Changelog
+└── tests/                      # ชุดทดสอบอัตโนมัติ (pytest)
+```
+
+---
+
+## 🚀 การติดตั้งและเริ่มต้นใช้งาน (Quick Start)
+
+### 1. ติดตั้งสภาพแวดล้อม (Installation)
 ```bash
-cd /home1/toonsmith/gprocurement-ocr
+git clone https://github.com/toonsmith1/gprocurement-ocr.git
+cd gprocurement-ocr
 python3 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-สร้างไฟล์ `.env` จากตัวอย่าง แล้วใส่ `TYPHOON_API_KEY`:
-
+สร้างไฟล์ `.env` จากไฟล์ตัวอย่างและกำหนด `TYPHOON_API_KEY`:
 ```bash
 cp .env.example .env
-nano .env
 ```
 
-## การใช้งาน
-
-### 1. ทดสอบดึงรายการและ Pagination ก่อน (ไม่โหลด PDF / ไม่เรียก OCR)
+### 2. รันระบบดึงข้อมูลและ OCR (`run.py`)
 ```bash
+# ทดสอบดึงรายการและ Pagination (ไม่โหลด PDF / ไม่เรียก OCR)
 python run.py --dry-run
-```
 
-### 2. ทดสอบรันจริงแบบจำกัดจำนวน (เช่น 2 ไฟล์แรก)
-```bash
+# ทดสอบรันจริงแบบจำกัดจำนวน 2 ไฟล์
 python run.py --limit 2
-```
 
-### 3. รันเต็มรูปแบบทั้งหมดตาม `urls.txt`
-```bash
+# รันเต็มรูปแบบตาม urls.txt
 python run.py
 ```
 
-### ตัวเลือกเสริม (CLI Flags)
+### 3. สร้าง Neuro-Link Legal Brain (`build_brain.py`)
+```bash
+# สร้าง Obsidian Vault + neuro_graph.json + 3D WebGL Observatory โดยไม่เสียค่า API
+python build_brain.py --no-ai
+```
+
+### 4. เชื่อมต่อ MCP Server (`mcp_server/`)
+```bash
+pip install -r mcp_server/requirements.txt
+
+# โหมด Local Stdio (สำหรับ Antigravity / Claude Desktop / IDE)
+python3 -m mcp_server --transport stdio
+
+# โหมด Remote Streamable HTTP (สำหรับ Production / Server)
+MCP_AUTH_TOKEN="your-secret-token" \
+python3 -m mcp_server --transport streamable-http --host 0.0.0.0 --port 8000
+```
+ดูรายละเอียดการตั้งค่า `mcp_config.json` และรายการเครื่องมือทั้งหมดได้ที่ [mcp_server/README.md](mcp_server/README.md)
+
+### 5. รันชุดทดสอบ (Testing)
+```bash
+python3 -m pytest -v
+```
+
+---
+
+## ⚙️ ตัวเลือก CLI และการตั้งค่า `.env`
+
+### ตัวเลือกคำสั่ง `run.py`
 | Flag | คำอธิบาย |
 |---|---|
-| `--dry-run` | ดึงรายการและไล่ทุกหน้าเพื่อแสดงผลเท่านั้น ไม่โหลด PDF ไม่เรียก OCR และไม่แก้ `state/processed.json` |
+| `--dry-run` | ดึงรายการและไล่ทุกหน้าเพื่อแสดงผลเท่านั้น ไม่โหลด PDF และไม่แก้ `state/processed.json` |
 | `--limit N` | จำกัดจำนวน PDF ใหม่ที่จะดาวน์โหลดและ OCR ในรอบนั้นไม่เกิน `N` ไฟล์ |
 | `--urls PATH` | ระบุไฟล์ URL อื่นแทน `urls.txt` |
 | `--env PATH` | ระบุไฟล์ `.env` อื่น |
 | `--rebuild-cancelled-index` | สร้าง `output/CANCELLED_INDEX.md` ใหม่จาก `state/processed.json` |
 | `-v`, `--verbose` | แสดง debug log แบบละเอียด |
 
-## รูปแบบไฟล์ `urls.txt`
-- 1 URL ต่อ 1 บรรทัด (ข้ามบรรทัดว่างและบรรทัดที่ขึ้นต้นด้วย `#`)
-- ระบบจะสร้างชื่อหมวดจากส่วนท้ายของ URL อัตโนมัติ (เช่น `ministerial_regulations`)
-- หรือกำหนดชื่อโฟลเดอร์หมวดเองได้ด้วยเครื่องหมาย `|` เช่น:
-  ```text
-  # กฎกระทรวง
-  https://www.gprocurement.go.th/wps/portal/egp/Regulation/ministerial_regulations/
-  # กำหนดชื่อโฟลเดอร์เอง
-  circular_letters | https://www.gprocurement.go.th/wps/portal/egp/Regulation/circular_letter/
-  ```
-
-## การตั้งค่าใน `.env`
+### ตัวแปรสำคัญใน `.env`
 - `TYPHOON_API_KEY`: API Key จาก OpenTyphoon (`https://opentyphoon.ai`)
-- `KEEP_PDF`: `false` (ค่าเริ่มต้น — ลบ PDF ชั่วคราวหลังแปลง `.md` เสร็จ) หรือ `true` (เก็บไว้ใน `tmp_pdfs/<category>/`)
-- `REQUEST_DELAY_MIN` / `REQUEST_DELAY_MAX`: ช่วงเวลาหน่วงสุ่มระหว่าง request ไปยัง `gprocurement.go.th` (ค่าเริ่มต้น `2.0`–`5.0` วินาที)
-- `OCR_PAGE_DELAY`: เวลาหน่วงระหว่างแต่ละหน้าเมื่อส่ง Typhoon OCR API (ค่าเริ่มต้น `3.2` วินาที เพื่อให้ไม่เกิน limit 20 req/min)
-- `OCR_CHUNK_SIZE` / `OCR_CHUNK_COOLDOWN`: สำหรับเอกสารใหญ่ 100–300 หน้า (เช่น คู่มือราคากลาง) ระบบจะแบ่งทำทีละชุดไม่เกิน `50` หน้า (`OCR_CHUNK_SIZE=50`), ปิด-เปิด PDFium ใหม่เพื่อคืน RAM และพักหน่วง `15` วินาทีระหว่างชุด (`OCR_CHUNK_COOLDOWN=15.0`)
-- `OCR_CHECKPOINT_RESUME`: `true` (ค่าเริ่มต้น) บันทึกผลทีละหน้าลง `state/checkpoints/<uuid>/` หากสะดุดกลางทางที่หน้า 180 รันใหม่จะเริ่มต่อหน้า 181 ทันที ไม่เสียโควตาทำซ้ำ
-- `OCR_SPLIT_OUTPUT`: `false` (ค่าเริ่มต้น — รวมทุกหน้าเป็น `.md` 1 ไฟล์) หรือ `true` (แยกไฟล์ `.md` เป็นส่วนละไม่เกิน `OCR_CHUNK_SIZE` หน้า เช่น `..._part01_p001-050.md` พร้อมไฟล์สารบัญรวมลิงก์ทุกส่วน)
-- `PDF_RENDER_DPI` / `PDF_MAX_IMAGE_DIM`: ความละเอียดและขนาดด้านยาวสุดของภาพที่ render ด้วย `pypdfium2` (ค่าเริ่มต้น `200` DPI / สูงสุด `1800` px ตามคำแนะนำของ Typhoon OCR)
+- `KEEP_PDF`: `false` (ลบ PDF ชั่วคราวหลังแปลง `.md` เสร็จ) หรือ `true`
+- `REQUEST_DELAY_MIN` / `REQUEST_DELAY_MAX`: หน่วงเวลาสุ่มระหว่าง request ไปยังเว็บต้นทาง (ค่าเริ่มต้น `2.0`–`5.0` วินาที)
+- `OCR_PAGE_DELAY`: หน่วงเวลาระหว่างหน้าเมื่อส่ง Typhoon OCR API (ค่าเริ่มต้น `3.2` วินาที)
+- `OCR_CHUNK_SIZE` / `OCR_CHUNK_COOLDOWN`: แบ่งทำเอกสารขนาดใหญ่ทีละ `50` หน้า พร้อมคืน RAM และพักหน่วง `15` วินาที
+- `OCR_CHECKPOINT_RESUME`: `true` บันทึกผลทีละหน้าลง `state/checkpoints/<uuid>/` เพื่อทำต่อได้ทันทีหากสะดุดกลางทาง
+- `PDF_RENDER_DPI` / `PDF_MAX_IMAGE_DIM`: ความละเอียดและขนาดภาพสูงสุดสำหรับ `pypdfium2` (ค่าเริ่มต้น `200` DPI / `1800` px)
+
+---
+
+## ⚠️ ข้อจำกัดความรับผิดชอบทางกฎหมาย (Legal Disclaimer)
+
+โปรเจ็คนี้จัดทำขึ้นเพื่อเป็นเครื่องมือช่วยสืบค้น จัดการความรู้ และสนับสนุนการปฏิบัติงานด้านการจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐเท่านั้น เนื้อหาที่ได้จากการแปลง OCR และการสรุปด้วย AI อาจมีความคลาดเคลื่อนได้ **ผู้ใช้งานควรตรวจสอบความถูกต้องกับต้นฉบับประกาศในราชกิจจานุเบกษา หรือเอกสารทางการของกรมบัญชีกลาง (`www.gprocurement.go.th`) เสมอ** ก่อนนำไปใช้อ้างอิงในการวินิจฉัยหรือดำเนินการทางกฎหมายที่มีผลผูกพัน
+
+---
+
+## 📄 สัญญาอนุญาต (License)
+
+ซอร์สโค้ดและเครื่องมือทั้งหมดในโปรเจ็คนี้เผยแพร่ภายใต้สัญญาอนุญาต **[MIT License](LICENSE)**  
+Copyright © 2026 Kriangkrai Chawsan (`toonsmith1`)
+
+*หมายเหตุ: เอกสารกฎหมาย ระเบียบ ประกาศ และหนังสือเวียนของทางราชการเป็นข้อมูลสาธารณะตามกฎหมายไทย (พ.ร.บ.ลิขสิทธิ์ พ.ศ. 2537 มาตรา 7)*
