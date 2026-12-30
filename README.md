@@ -9,19 +9,18 @@
 
 โปรเจ็ค LegalTech / GovTech แบบครบวงจรสำหรับจัดเก็บ แปลงเอกสารราชการด้วย AI OCR เชื่อมโยงโครงข่ายกฎหมาย (**Neuro-Link Legal Brain**) ติดตามวงจรชีวิตกฎหมายที่ถูกแก้ไขหรือยกเลิกโดยอัตโนมัติ และเปิดช่องทางมาตรฐาน **Model Context Protocol (MCP)** ให้ AI Agent สืบค้นตัวบทกฎหมายได้อย่างแม่นยำ
 
-> 🔬 **ทดลองใช้งานทันที (ไม่ต้องติดตั้ง):** [3D WebGL Neuro-Link Observatory](https://toonsmith1.github.io/gprocurement-brain/)  
-> 🗂️ **คลังความรู้ Obsidian Vault:** [toonsmith1/gprocurement-brain](https://github.com/toonsmith1/gprocurement-brain)  
-> 📘 **คู่มือการติดตั้งและใช้งานฉบับสมบูรณ์:** [Brain & MCP Guide](docs/BRAIN_AND_MCP_GUIDE.md) · [OCR & Seedhost Manual (MD)](docs/USER_MANUAL.md) · [OCR Manual (PDF)](docs/USER_MANUAL.pdf) · [MCP Technical Reference](mcp_server/README.md)
+> 🔬 **ทดลองใช้งานออนไลน์ทันที (ไม่ต้องติดตั้ง):** [3D WebGL Neuro-Link Observatory](https://toonsmith1.github.io/gprocurement-brain/)  
+> 📘 **คู่มือการใช้งานสำหรับผู้ใช้ทั่วไป (ออนไลน์ / Obsidian / เชื่อมต่อ MCP):** [docs/USER_GUIDE.md](docs/USER_GUIDE.md)  
+> 🗂️ **คลังความรู้ Obsidian Vault:** [toonsmith1/gprocurement-brain](https://github.com/toonsmith1/gprocurement-brain)
 
 ---
 
-## 📚 คู่มือการติดตั้งและใช้งาน (Documentation)
+## 📚 คู่มือการใช้งานและการเชื่อมต่อ (User Guides)
 
-| คู่มือ | เหมาะสำหรับ | รูปแบบ |
-|---|---|---|
-| **[คู่มือ Neuro-Link Brain, Obsidian & MCP Server](docs/BRAIN_AND_MCP_GUIDE.md)** | ผู้ใช้ทั่วไป, เจ้าหน้าที่พัสดุ, และนักพัฒนาที่ต้องการเปิด 3D WebGL / Obsidian / เชื่อมต่อ AI Agent ผ่าน MCP | Markdown |
-| **[คู่มือติดตั้งและใช้งานระบบ Crawler & Typhoon OCR](docs/USER_MANUAL.md)** | ผู้ดูแลระบบที่ต้องการติดตั้ง `run.py` บน Seedhost.eu / Linux, ตั้งค่า `.env`, `urls.txt`, `tmux`/`nohup` | Markdown / [PDF](docs/USER_MANUAL.pdf) |
-| **[เอกสารอ้างอิง MCP Server](mcp_server/README.md)** | นักพัฒนาที่ต้องการตั้งค่า `mcp_config.json`, Streamable HTTP, Bearer Auth และดูรายละเอียด MCP Tools | Markdown |
+| คู่มือ | เหมาะสำหรับ |
+|---|---|
+| **[📘 คู่มือการใช้งานสำหรับผู้ใช้งานทั่วไป & MCP](docs/USER_GUIDE.md)** | เจ้าหน้าที่พัสดุ, นักกฎหมาย และผู้ใช้ทั่วไปที่ต้องการใช้งานออนไลน์ผ่านเว็บ 3D, เปิดใน Obsidian, หรือเชื่อมต่อ AI ส่วนตัวผ่าน MCP Server (Windows / macOS / Linux) |
+| **[🔌 เอกสารอ้างอิงทางเทคนิค MCP Server](mcp_server/README.md)** | นักพัฒนาที่ต้องการดูรายละเอียด MCP Tools, Resources, Prompts และตั้งค่า Remote Streamable HTTP + Bearer Auth |
 
 ---
 
@@ -87,7 +86,7 @@ gprocurement-ocr/
 │   ├── brain_store.py          # ตัวค้นหาและไล่สายกราฟแบบ Deterministic + Auto-reload
 │   └── README.md               # คู่มือการติดตั้งและเชื่อมต่อ MCP Server
 ├── scripts/                    # สคริปต์อัตโนมัติ (Drive Sync, GitHub Mirror, Batch Enrichment, Cron)
-├── docs/                       # คู่มือการติดตั้งและใช้งาน (USER_MANUAL.md/.pdf, BRAIN_AND_MCP_GUIDE.md)
+├── docs/                       # คู่มือการใช้งานสำหรับผู้ใช้ทั่วไปและ MCP (USER_GUIDE.md)
 ├── guides/                     # บทวิเคราะห์และคู่มือหลักด้านกฎหมายจัดซื้อจัดจ้างภาครัฐ
 ├── state/                      # สถานะระบบ, แคชการวิเคราะห์, Legal Overrides และ Changelog
 └── tests/                      # ชุดทดสอบอัตโนมัติ (pytest)
