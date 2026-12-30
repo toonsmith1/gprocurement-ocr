@@ -1,9 +1,15 @@
-# 🧠 gprocurement-ocr & Neuro-Link Legal Brain
+<p align="center">
+  <img src="docs/images/logo.png" alt="KRIANGKRAI Neuro-Link Legal Brain" width="128" />
+</p>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
-[![MCP Server](https://img.shields.io/badge/MCP-Model%20Context%20Protocol-8A2BE2.svg)](mcp_server/README.md)
-[![Live 3D Observatory](https://img.shields.io/badge/Live%20Demo-3D%20WebGL%20Observatory-00C853.svg)](https://toonsmith1.github.io/gprocurement-brain/)
+<h1 align="center">🧠 gprocurement-ocr & Neuro-Link Legal Brain</h1>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.10%2B-3776AB.svg?logo=python&logoColor=white" alt="Python 3.10+" /></a>
+  <a href="mcp_server/README.md"><img src="https://img.shields.io/badge/MCP-Model%20Context%20Protocol-8A2BE2.svg" alt="MCP Server" /></a>
+  <a href="https://toonsmith1.github.io/gprocurement-brain/"><img src="https://img.shields.io/badge/Live%20Demo-3D%20WebGL%20Observatory-00C853.svg" alt="Live 3D Observatory" /></a>
+</p>
 
 **ระบบคลังความรู้กฎหมายจัดซื้อจัดจ้างภาครัฐอัจฉริยะ (Thai Public Procurement Knowledge Graph, AI OCR Pipeline & MCP Server)**
 
@@ -12,6 +18,16 @@
 > 🔬 **ทดลองใช้งานออนไลน์ทันที (ไม่ต้องติดตั้ง):** [3D WebGL Neuro-Link Observatory](https://toonsmith1.github.io/gprocurement-brain/)  
 > 📘 **คู่มือการใช้งานสำหรับผู้ใช้ทั่วไป (ออนไลน์ / Obsidian / เชื่อมต่อ MCP):** [docs/USER_GUIDE.md](docs/USER_GUIDE.md)  
 > 🗂️ **คลังความรู้ Obsidian Vault:** [toonsmith1/gprocurement-brain](https://github.com/toonsmith1/gprocurement-brain)
+
+---
+
+## 🎬 ตัวอย่างการใช้งานจริงผ่าน ChatGPT + MCP (`คลังกฎหมายพัสดุ`)
+
+เมื่อเชื่อมต่อ MCP Server เข้ากับ **ChatGPT** (หรือ Antigravity / Claude / Gemini) ผู้ใช้งานสามารถสอบถามปัญหาจัดซื้อจัดจ้างเป็นภาษาไทย ระบบจะสืบค้นหนังสือเวียน กวจ. ตัวบทกฎหมาย และ **ตรวจสอบสถานะการมีผลบังคับใช้ให้อัตโนมัติ** ก่อนตอบคำถาม:
+
+<p align="center">
+  <img src="docs/images/chatgpt-mcp-demo.png" alt="ตัวอย่างการสอบถามกฎหมายจัดซื้อจัดจ้างผ่าน ChatGPT เชื่อมต่อ MCP Server คลังกฎหมายพัสดุ" width="800" />
+</p>
 
 ---
 
